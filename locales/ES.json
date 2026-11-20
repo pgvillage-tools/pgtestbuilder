@@ -1,0 +1,87 @@
+{
+  "_help": "New locale ES. Replace every placeholder (Firstname1, Street1, ...) with real values of the country and adapt the formats; then click Reload policy in the Masking tab. Fields starting with _ are help texts.",
+  "version": 1,
+  "code": "ES",
+  "name": "Spain",
+  "aliases": [
+    "ES",
+    "SPAIN"
+  ],
+  "_help_lists": "aliases: how the country is written in a country column (for locale_from), in capitals. The lists: as many values as you like, at least one each; more values give more variety. company_forms: legal forms such as Ltd or B.V.; repeat one to make it more common.",
+  "first_names": [
+    "Firstname1",
+    "Firstname2",
+    "Firstname3",
+    "Firstname4",
+    "Firstname5",
+    "Firstname6",
+    "Firstname7",
+    "Firstname8",
+    "Firstname9",
+    "Firstname10"
+  ],
+  "last_names": [
+    "Lastname1",
+    "Lastname2",
+    "Lastname3",
+    "Lastname4",
+    "Lastname5",
+    "Lastname6",
+    "Lastname7",
+    "Lastname8",
+    "Lastname9",
+    "Lastname10"
+  ],
+  "streets": [
+    "Street1",
+    "Street2",
+    "Street3",
+    "Street4",
+    "Street5",
+    "Street6",
+    "Street7",
+    "Street8",
+    "Street9",
+    "Street10"
+  ],
+  "cities": [
+    "City1",
+    "City2",
+    "City3",
+    "City4",
+    "City5",
+    "City6",
+    "City7",
+    "City8",
+    "City9",
+    "City10"
+  ],
+  "company_words": [
+    "Companyword1",
+    "Companyword2",
+    "Companyword3",
+    "Companyword4",
+    "Companyword5"
+  ],
+  "company_forms": [
+    "LegalForm1",
+    "LegalForm2",
+    "LegalForm3"
+  ],
+  "formats": {
+    "_help": "Patterns: # = a digit, @ = a capital letter, anything else is written as it is. phone and postcode are required; phone_international is used when the original starts with +; house_number is a range; address uses {street} {number} {postcode} {city}.",
+    "phone": "0## ### ####",
+    "phone_international": "+00 ## ### ####",
+    "postcode": "@@-#####",
+    "house_number": "1-250",
+    "address": "{street} {number}, {postcode} {city}",
+    "_help_iban": "Optional, only for countries with IBANs: add \"iban\": { \"country\": \"ES\", \"banks\": [\"1234\"], \"bban\": \"{bank}##########\" } (bban: the account part as a pattern, {bank} = one of banks; the IBAN check digits are made by the program). Without iban a fake IBAN is Dutch.",
+    "national_id": {
+      "_help": "pattern of the national ID number; check: none, luhn (last digit), nl_bsn (9 #) or de_steuer_id (11 #).",
+      "pattern": "#########",
+      "check": "none"
+    }
+  },
+  "_help_scrub": "Optional: PostgreSQL regular expressions that free text is also searched for, e.g. { \"pattern\": \"\\m07[0-9]{2} ?[0-9]{6}\\M\", \"as\": \"fake_phone\" }; as: fake_phone, fake_postcode, fake_national_id, fake_iban, fake_email, fake_street, fake_city, fake_full_name, fake_ip, partial, hash, type4type.",
+  "scrub": []
+}

@@ -1,0 +1,1217 @@
+{
+  "time": "2026-11-18T08:39:26.069379+01:00",
+  "source": "postgres@192.168.178.140:5432/nibble",
+  "source_schema": "nibsec",
+  "target": "postgres@192.168.178.140:5432/nibble",
+  "target_schema": "ni_nibsec",
+  "seed": 22344566,
+  "policy": "default",
+  "policy_fingerprint": "c4a4b65140c7",
+  "policy_status": "the rules were saved with this policy",
+  "locale": "NL",
+  "build_key": "random, for this Build only; not stored",
+  "detected_at": "2026-11-18T08:25:56.424761+01:00",
+  "counts": {
+    "masked": 39
+  },
+  "tables": [
+    {
+      "name": "addresses",
+      "class": "follow",
+      "rows": 1861605
+    },
+    {
+      "name": "app_settings",
+      "class": "full",
+      "rows": 5
+    },
+    {
+      "name": "attachments",
+      "class": "follow",
+      "rows": 45041
+    },
+    {
+      "name": "bill_of_materials",
+      "class": "follow",
+      "rows": 0
+    },
+    {
+      "name": "countries",
+      "class": "full",
+      "rows": 8
+    },
+    {
+      "name": "currencies",
+      "class": "full",
+      "rows": 4
+    },
+    {
+      "name": "customer_contacts",
+      "class": "follow",
+      "rows": 849729
+    },
+    {
+      "name": "customer_notes",
+      "class": "follow",
+      "rows": 100410
+    },
+    {
+      "name": "customer_segments",
+      "class": "full",
+      "rows": 5
+    },
+    {
+      "name": "customers",
+      "class": "driving",
+      "percent": 10,
+      "rows": 591256
+    },
+    {
+      "name": "departments",
+      "class": "follow",
+      "rows": 14
+    },
+    {
+      "name": "employee_notes",
+      "class": "follow",
+      "rows": 19992
+    },
+    {
+      "name": "employees",
+      "class": "driving",
+      "percent": 10,
+      "rows": 200000
+    },
+    {
+      "name": "exchange_rates",
+      "class": "follow",
+      "rows": 0
+    },
+    {
+      "name": "invoice_lines",
+      "class": "follow",
+      "rows": 2083966
+    },
+    {
+      "name": "invoices",
+      "class": "follow",
+      "rows": 1142838
+    },
+    {
+      "name": "login_events",
+      "class": "follow",
+      "rows": 100219
+    },
+    {
+      "name": "payment_cards",
+      "class": "follow",
+      "rows": 50013
+    },
+    {
+      "name": "payments",
+      "class": "follow",
+      "rows": 336251
+    },
+    {
+      "name": "persons",
+      "class": "follow",
+      "rows": 1049729
+    },
+    {
+      "name": "price_list_items",
+      "class": "follow",
+      "rows": 0
+    },
+    {
+      "name": "price_lists",
+      "class": "full",
+      "rows": 4
+    },
+    {
+      "name": "product_categories",
+      "class": "full",
+      "rows": 30
+    },
+    {
+      "name": "product_suppliers",
+      "class": "follow",
+      "rows": 212540
+    },
+    {
+      "name": "products",
+      "class": "follow",
+      "rows": 498960
+    },
+    {
+      "name": "project_members",
+      "class": "follow",
+      "rows": 87211
+    },
+    {
+      "name": "projects",
+      "class": "follow",
+      "rows": 30114
+    },
+    {
+      "name": "purchase_order_lines",
+      "class": "follow",
+      "rows": 242140
+    },
+    {
+      "name": "purchase_orders",
+      "class": "follow",
+      "rows": 121070
+    },
+    {
+      "name": "regions",
+      "class": "full",
+      "rows": 32
+    },
+    {
+      "name": "sales_order_lines",
+      "class": "follow",
+      "rows": 3649800
+    },
+    {
+      "name": "sales_orders",
+      "class": "follow",
+      "rows": 1804241
+    },
+    {
+      "name": "shipment_lines",
+      "class": "follow",
+      "rows": 2914236
+    },
+    {
+      "name": "shipments",
+      "class": "follow",
+      "rows": 1362288
+    },
+    {
+      "name": "stock_levels",
+      "class": "follow",
+      "rows": 936656
+    },
+    {
+      "name": "suppliers",
+      "class": "follow",
+      "rows": 46903
+    },
+    {
+      "name": "ticket_comments",
+      "class": "follow",
+      "rows": 441725
+    },
+    {
+      "name": "tickets",
+      "class": "follow",
+      "rows": 200059
+    },
+    {
+      "name": "timesheets",
+      "class": "follow",
+      "rows": 436055
+    },
+    {
+      "name": "units_of_measure",
+      "class": "full",
+      "rows": 5
+    },
+    {
+      "name": "vehicles",
+      "class": "follow",
+      "rows": 9942
+    },
+    {
+      "name": "warehouses",
+      "class": "follow",
+      "rows": 6
+    }
+  ],
+  "virtual_fks": [
+    {
+      "name": "customer_notes_customer_id_vfk",
+      "child": "customer_notes",
+      "child_columns": [
+        "customer_id"
+      ],
+      "parent": "customers",
+      "parent_columns": [
+        "id"
+      ],
+      "orphans": "leave_out"
+    },
+    {
+      "name": "employee_notes_employee_id_vfk",
+      "child": "employee_notes",
+      "child_columns": [
+        "employee_id"
+      ],
+      "parent": "employees",
+      "parent_columns": [
+        "id"
+      ],
+      "orphans": "leave_out"
+    }
+  ],
+  "methods": [
+    {
+      "method": "date_truncate",
+      "columns": 1,
+      "rows": 1049729
+    },
+    {
+      "method": "fake_city",
+      "columns": 1,
+      "rows": 1861605
+    },
+    {
+      "method": "fake_company",
+      "columns": 2,
+      "rows": 638159
+    },
+    {
+      "method": "fake_email",
+      "columns": 3,
+      "rows": 2099458
+    },
+    {
+      "method": "fake_first_name",
+      "columns": 3,
+      "rows": 2099458
+    },
+    {
+      "method": "fake_full_name",
+      "columns": 1,
+      "rows": 50013
+    },
+    {
+      "method": "fake_house_number",
+      "columns": 1,
+      "rows": 1861605
+    },
+    {
+      "method": "fake_iban",
+      "columns": 4,
+      "rows": 1887888
+    },
+    {
+      "method": "fake_ip",
+      "columns": 1,
+      "rows": 100219
+    },
+    {
+      "method": "fake_last_name",
+      "columns": 3,
+      "rows": 2099458
+    },
+    {
+      "method": "fake_phone",
+      "columns": 2,
+      "rows": 1899458
+    },
+    {
+      "method": "fake_postcode",
+      "columns": 1,
+      "rows": 1861605
+    },
+    {
+      "method": "fake_street",
+      "columns": 1,
+      "rows": 1861605
+    },
+    {
+      "method": "hash",
+      "columns": 1,
+      "rows": 200000
+    },
+    {
+      "method": "json",
+      "columns": 1,
+      "rows": 849729
+    },
+    {
+      "method": "key_map",
+      "columns": 4,
+      "rows": 2109400
+    },
+    {
+      "method": "noise",
+      "columns": 1,
+      "rows": 200000
+    },
+    {
+      "method": "partial",
+      "columns": 2,
+      "rows": 59955
+    },
+    {
+      "method": "scrub",
+      "columns": 5,
+      "rows": 3082148
+    },
+    {
+      "method": "shuffle",
+      "columns": 1,
+      "rows": 1049729
+    }
+  ],
+  "key_groups": [
+    {
+      "leader": "persons.bsn",
+      "method": "key_map",
+      "effective_options": {
+        "format": "bsn"
+      },
+      "members": [
+        "customer_contacts.person_bsn",
+        "employees.bsn",
+        "vehicles.driver_bsn"
+      ]
+    }
+  ],
+  "columns": [
+    {
+      "table": "addresses",
+      "column": "city",
+      "type": "text",
+      "category": "city",
+      "method": "fake_city",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1861605
+    },
+    {
+      "table": "addresses",
+      "column": "house_number",
+      "type": "text",
+      "category": "house_number",
+      "method": "fake_house_number",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1861605
+    },
+    {
+      "table": "addresses",
+      "column": "postal_code",
+      "type": "text",
+      "category": "postcode",
+      "method": "fake_postcode",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1861605
+    },
+    {
+      "table": "addresses",
+      "column": "street",
+      "type": "text",
+      "category": "street",
+      "method": "fake_street",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1861605
+    },
+    {
+      "table": "customer_contacts",
+      "column": "details",
+      "type": "jsonb",
+      "category": "json_pii",
+      "method": "json",
+      "locale": "NL",
+      "status": "masked",
+      "effective_options": {
+        "paths": "all strings"
+      },
+      "rows": 849729
+    },
+    {
+      "table": "customer_contacts",
+      "column": "email",
+      "type": "text",
+      "category": "email",
+      "method": "fake_email",
+      "locale": "NL",
+      "status": "masked",
+      "effective_options": {
+        "domain": "example.invalid",
+        "hash_chars": 6
+      },
+      "rows": 849729
+    },
+    {
+      "table": "customer_contacts",
+      "column": "first_name",
+      "type": "text",
+      "category": "first_name",
+      "method": "fake_first_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 849729
+    },
+    {
+      "table": "customer_contacts",
+      "column": "last_name",
+      "type": "text",
+      "category": "last_name",
+      "method": "fake_last_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 849729
+    },
+    {
+      "table": "customer_contacts",
+      "column": "person_bsn",
+      "type": "character(9)",
+      "category": "bsn",
+      "method": "key_map",
+      "status": "masked",
+      "key_group": "persons.bsn",
+      "effective_options": {
+        "format": "bsn"
+      },
+      "rows": 849729
+    },
+    {
+      "table": "customer_contacts",
+      "column": "phone",
+      "type": "text",
+      "category": "phone",
+      "method": "fake_phone",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 849729
+    },
+    {
+      "table": "customer_notes",
+      "column": "notes",
+      "type": "text",
+      "category": "free_text",
+      "method": "scrub",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 100410
+    },
+    {
+      "table": "customers",
+      "column": "iban",
+      "type": "text",
+      "category": "iban",
+      "method": "fake_iban",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 591256
+    },
+    {
+      "table": "customers",
+      "column": "name",
+      "type": "text",
+      "category": "company_name",
+      "method": "fake_company",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 591256
+    },
+    {
+      "table": "employee_notes",
+      "column": "notes",
+      "type": "text",
+      "category": "free_text",
+      "method": "scrub",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 19992
+    },
+    {
+      "table": "employees",
+      "column": "bsn",
+      "type": "character(9)",
+      "category": "bsn",
+      "method": "key_map",
+      "status": "masked",
+      "key_group": "persons.bsn",
+      "effective_options": {
+        "format": "bsn"
+      },
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "email",
+      "type": "text",
+      "category": "email",
+      "method": "fake_email",
+      "locale": "NL",
+      "status": "masked",
+      "effective_options": {
+        "domain": "example.invalid",
+        "hash_chars": 16
+      },
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "first_name",
+      "type": "text",
+      "category": "first_name",
+      "method": "fake_first_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "iban",
+      "type": "text",
+      "category": "iban",
+      "method": "fake_iban",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "last_name",
+      "type": "text",
+      "category": "last_name",
+      "method": "fake_last_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "password_hash",
+      "type": "text",
+      "category": "secret",
+      "method": "hash",
+      "status": "masked",
+      "effective_options": {
+        "length": 32
+      },
+      "rows": 200000
+    },
+    {
+      "table": "employees",
+      "column": "salary",
+      "type": "numeric(10,2)",
+      "category": "salary",
+      "method": "noise",
+      "options": {
+        "percent": 10
+      },
+      "status": "masked",
+      "effective_options": {
+        "decimals": 2,
+        "percent": 10
+      },
+      "rows": 200000
+    },
+    {
+      "table": "invoice_lines",
+      "column": "description",
+      "type": "text",
+      "category": "free_text",
+      "method": "scrub",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 2083966
+    },
+    {
+      "table": "login_events",
+      "column": "ip_address",
+      "type": "inet",
+      "category": "ip_address",
+      "method": "fake_ip",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 100219
+    },
+    {
+      "table": "payment_cards",
+      "column": "card_number",
+      "type": "text",
+      "category": "credit_card",
+      "method": "partial",
+      "options": {
+        "keep_last": 4
+      },
+      "status": "masked",
+      "effective_options": {
+        "keep_first": 0,
+        "keep_last": 4,
+        "mask_char": "*"
+      },
+      "rows": 50013
+    },
+    {
+      "table": "payment_cards",
+      "column": "holder_name",
+      "type": "text",
+      "category": "full_name",
+      "method": "fake_full_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 50013
+    },
+    {
+      "table": "persons",
+      "column": "birth_date",
+      "type": "date",
+      "category": "birth_date",
+      "method": "date_truncate",
+      "status": "masked",
+      "effective_options": {
+        "to": "year"
+      },
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "bsn",
+      "type": "character(9)",
+      "category": "bsn",
+      "method": "key_map",
+      "status": "masked",
+      "key_group": "persons.bsn",
+      "effective_options": {
+        "format": "bsn"
+      },
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "email",
+      "type": "text",
+      "category": "email",
+      "method": "fake_email",
+      "locale": "NL",
+      "status": "masked",
+      "effective_options": {
+        "domain": "example.invalid",
+        "hash_chars": 6
+      },
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "first_name",
+      "type": "text",
+      "category": "first_name",
+      "method": "fake_first_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "gender",
+      "type": "text",
+      "category": "gender",
+      "method": "shuffle",
+      "status": "masked",
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "iban",
+      "type": "text",
+      "category": "iban",
+      "method": "fake_iban",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "last_name",
+      "type": "text",
+      "category": "last_name",
+      "method": "fake_last_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1049729
+    },
+    {
+      "table": "persons",
+      "column": "phone",
+      "type": "text",
+      "category": "phone",
+      "method": "fake_phone",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 1049729
+    },
+    {
+      "table": "suppliers",
+      "column": "iban",
+      "type": "text",
+      "category": "iban",
+      "method": "fake_iban",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 46903
+    },
+    {
+      "table": "suppliers",
+      "column": "name",
+      "type": "text",
+      "category": "company_name",
+      "method": "fake_company",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 46903
+    },
+    {
+      "table": "ticket_comments",
+      "column": "body",
+      "type": "text",
+      "category": "free_text",
+      "method": "scrub",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 441725
+    },
+    {
+      "table": "timesheets",
+      "column": "description",
+      "type": "text",
+      "category": "free_text",
+      "method": "scrub",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 436055
+    },
+    {
+      "table": "vehicles",
+      "column": "driver_bsn",
+      "type": "character(9)",
+      "category": "bsn",
+      "method": "key_map",
+      "status": "masked",
+      "key_group": "persons.bsn",
+      "effective_options": {
+        "format": "bsn"
+      },
+      "rows": 9942
+    },
+    {
+      "table": "vehicles",
+      "column": "license_plate",
+      "type": "text",
+      "category": "license_plate",
+      "method": "partial",
+      "options": {
+        "keep_last": 0
+      },
+      "status": "masked",
+      "effective_options": {
+        "keep_first": 0,
+        "keep_last": 0,
+        "mask_char": "*"
+      },
+      "rows": 9942
+    }
+  ],
+  "timing": {
+    "total_ns": 590002000000,
+    "selection_ns": 176426747000,
+    "selection_phases": [
+      {
+        "name": "driving + full",
+        "duration_ns": 2002888250
+      },
+      {
+        "name": "down",
+        "duration_ns": 71026901459
+      },
+      {
+        "name": "orphans",
+        "duration_ns": 2402018250
+      },
+      {
+        "name": "up",
+        "duration_ns": 96510402000
+      },
+      {
+        "name": "counts",
+        "duration_ns": 4484500834
+      }
+    ],
+    "build_phases": [
+      {
+        "name": "structure",
+        "duration_ns": 1281038250
+      },
+      {
+        "name": "data copy",
+        "duration_ns": 323232059666
+      },
+      {
+        "name": "keys, indexes, views",
+        "duration_ns": 79838411500
+      },
+      {
+        "name": "comments, grants, refresh",
+        "duration_ns": 917
+      },
+      {
+        "name": "analyze",
+        "duration_ns": 5354370750
+      },
+      {
+        "name": "owners",
+        "duration_ns": 1156129208
+      }
+    ],
+    "copies": [
+      {
+        "table": "customer_contacts",
+        "rows": 849729,
+        "duration_ns": 96650686334
+      },
+      {
+        "table": "persons",
+        "rows": 1049729,
+        "duration_ns": 53764482167
+      },
+      {
+        "table": "ticket_comments",
+        "rows": 441725,
+        "duration_ns": 50628953833
+      },
+      {
+        "table": "addresses",
+        "rows": 1861605,
+        "duration_ns": 18259242750
+      },
+      {
+        "table": "sales_order_lines",
+        "rows": 3649800,
+        "duration_ns": 13319186542
+      },
+      {
+        "table": "shipment_lines",
+        "rows": 2914236,
+        "duration_ns": 12695584167
+      },
+      {
+        "table": "sales_orders",
+        "rows": 1804241,
+        "duration_ns": 10364689791
+      },
+      {
+        "table": "employees",
+        "rows": 200000,
+        "duration_ns": 10187168167
+      },
+      {
+        "table": "invoice_lines",
+        "rows": 2083966,
+        "duration_ns": 9767518625
+      },
+      {
+        "table": "customers",
+        "rows": 591256,
+        "duration_ns": 9699261917
+      },
+      {
+        "table": "shipments",
+        "rows": 1362288,
+        "duration_ns": 6661513125
+      },
+      {
+        "table": "invoices",
+        "rows": 1142838,
+        "duration_ns": 5962891083
+      },
+      {
+        "table": "customer_notes",
+        "rows": 100410,
+        "duration_ns": 4906223000
+      },
+      {
+        "table": "stock_levels",
+        "rows": 936656,
+        "duration_ns": 3691892333
+      },
+      {
+        "table": "products",
+        "rows": 498960,
+        "duration_ns": 3087237666
+      },
+      {
+        "table": "payments",
+        "rows": 336251,
+        "duration_ns": 2329929917
+      },
+      {
+        "table": "timesheets",
+        "rows": 436055,
+        "duration_ns": 1839026292
+      },
+      {
+        "table": "tickets",
+        "rows": 200059,
+        "duration_ns": 1322142250
+      },
+      {
+        "table": "product_suppliers",
+        "rows": 212540,
+        "duration_ns": 1196494125
+      },
+      {
+        "table": "login_events",
+        "rows": 100219,
+        "duration_ns": 962653083
+      },
+      {
+        "table": "employee_notes",
+        "rows": 19992,
+        "duration_ns": 927720625
+      },
+      {
+        "table": "purchase_order_lines",
+        "rows": 242140,
+        "duration_ns": 871412959
+      },
+      {
+        "table": "suppliers",
+        "rows": 46903,
+        "duration_ns": 800859333
+      },
+      {
+        "table": "payment_cards",
+        "rows": 50013,
+        "duration_ns": 734142166
+      },
+      {
+        "table": "purchase_orders",
+        "rows": 121070,
+        "duration_ns": 663974875
+      },
+      {
+        "table": "project_members",
+        "rows": 87211,
+        "duration_ns": 612218875
+      },
+      {
+        "table": "attachments",
+        "rows": 45041,
+        "duration_ns": 444845125
+      },
+      {
+        "table": "projects",
+        "rows": 30114,
+        "duration_ns": 301647167
+      },
+      {
+        "table": "vehicles",
+        "rows": 9942,
+        "duration_ns": 269771583
+      },
+      {
+        "table": "warehouses",
+        "rows": 6,
+        "duration_ns": 95319458
+      },
+      {
+        "table": "price_list_items",
+        "rows": 0,
+        "duration_ns": 22928334
+      },
+      {
+        "table": "product_categories",
+        "rows": 30,
+        "duration_ns": 22411334
+      },
+      {
+        "table": "countries",
+        "rows": 8,
+        "duration_ns": 22232750
+      },
+      {
+        "table": "price_lists",
+        "rows": 4,
+        "duration_ns": 21184250
+      },
+      {
+        "table": "customer_segments",
+        "rows": 5,
+        "duration_ns": 20500833
+      },
+      {
+        "table": "bill_of_materials",
+        "rows": 0,
+        "duration_ns": 20400417
+      },
+      {
+        "table": "regions",
+        "rows": 32,
+        "duration_ns": 16361667
+      },
+      {
+        "table": "units_of_measure",
+        "rows": 5,
+        "duration_ns": 14658667
+      },
+      {
+        "table": "app_settings",
+        "rows": 5,
+        "duration_ns": 13805125
+      },
+      {
+        "table": "currencies",
+        "rows": 4,
+        "duration_ns": 13056125
+      },
+      {
+        "table": "departments",
+        "rows": 14,
+        "duration_ns": 12840584
+      },
+      {
+        "table": "exchange_rates",
+        "rows": 0,
+        "duration_ns": 12142709
+      }
+    ],
+    "selection_steps": [
+      {
+        "step": "Up, round 1: shipment_lines → sales_order_lines",
+        "duration_ns": 6830065666,
+        "rows": 760555,
+        "plan": "Insert on sel_31  (cost=149889.55..353317.65 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=149889.55..353317.65 rows=33066 width=30)\n        Hash Cond: ((p.order_id = s.ptb_c1) AND (p.line_no = s.ptb_c2))\n        -\u003e  Seq Scan on sales_order_lines p  (cost=0.00..156177.72 rows=9000072 width=14)\n        -\u003e  Hash  (cost=132606.79..132606.79 rows=1152184 width=6)\n              -\u003e  HashSetOp Except  (cost=129726.33..132606.79 rows=1152184 width=6)\n                    -\u003e  Seq Scan on sel_33 s  (cost=0.00..50571.36 rows=2914236 width=6)\n                          Filter: ((ptb_c1 IS NOT NULL) AND (ptb_c2 IS NOT NULL))\n                    -\u003e  Seq Scan on sel_31 sel_31_1  (cost=0.00..50137.53 rows=2889253 width=6)"
+      },
+      {
+        "step": "Down, round 3: stock_levels → sales_order_lines",
+        "duration_ns": 6538554250,
+        "rows": 1227066,
+        "plan": "Insert on sel_31  (cost=6061.98..209490.11 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=6061.98..209490.11 rows=508980 width=30)\n        Hash Cond: ((c.warehouse_id = s.ptb_k1) AND (c.product_id = s.ptb_k2))\n        -\u003e  Seq Scan on sales_order_lines c  (cost=0.00..156177.72 rows=9000072 width=14)\n        -\u003e  Hash  (cost=3561.99..3561.99 rows=166666 width=8)\n              -\u003e  Seq Scan on sel_35 s  (cost=0.00..3561.99 rows=166666 width=8)\n                    Filter: ((ptb_via = ANY ('{d,c}'::bpchar[])) AND (ptb_gen = 2))"
+      },
+      {
+        "step": "Down, round 3: shipments → shipment_lines",
+        "duration_ns": 6143621625,
+        "rows": 916833,
+        "plan": "Insert on sel_33  (cost=24230.87..152443.35 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=24230.87..152443.35 rows=2838553 width=28)\n        Hash Cond: (c.shipment_id = s.ptb_k1)\n        -\u003e  Seq Scan on shipment_lines c  (cost=0.00..110493.75 rows=6749975 width=12)\n        -\u003e  Hash  (cost=15288.65..15288.65 rows=715377 width=4)\n              -\u003e  Seq Scan on sel_34 s  (cost=0.00..15288.65 rows=715377 width=4)\n                    Filter: ((ptb_via = ANY ('{d,c}'::bpchar[])) AND (ptb_gen = 2))"
+      },
+      {
+        "step": "Down, round 2: sales_orders → sales_order_lines",
+        "duration_ns": 5846655209,
+        "rows": 1639068,
+        "plan": "Insert on sel_31  (cost=19577.21..199380.19 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=19577.21..199380.19 rows=3135788 width=30)\n        Hash Cond: (c.order_id = s.ptb_k1)\n        -\u003e  Seq Scan on sales_order_lines c  (cost=0.00..156177.72 rows=9000072 width=14)\n        -\u003e  Hash  (cost=12748.02..12748.02 rows=546335 width=4)\n              -\u003e  Seq Scan on sel_32 s  (cost=0.00..12748.02 rows=546335 width=4)\n                    Filter: ((ptb_via = ANY ('{d,c}'::bpchar[])) AND (ptb_gen = 1))"
+      },
+      {
+        "step": "Up, round 2: customer_contacts → persons",
+        "duration_ns": 5838231917,
+        "rows": 601262,
+        "plan": "Insert on sel_20  (cost=30544.61..92549.41 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=30544.61..92549.41 rows=589170 width=22)\n        Hash Cond: (p.bsn = s.ptb_c2)\n        -\u003e  Seq Scan on persons p  (cost=0.00..56229.62 rows=2200062 width=10)\n        -\u003e  Hash  (cost=23179.99..23179.99 rows=589170 width=40)\n              -\u003e  HashSetOp Except  (cost=21707.06..23179.99 rows=589170 width=40)\n                    -\u003e  Seq Scan on sel_7 s  (cost=0.00..15119.36 rows=589170 width=10)\n                          Filter: ((ptb_c2 IS NOT NULL) AND (ptb_gen = 1000001))\n                    -\u003e  Seq Scan on sel_20 sel_20_1  (cost=0.00..4400.82 rows=285582 width=10)"
+      },
+      {
+        "step": "Down, round 3: sales_order_lines → shipment_lines",
+        "duration_ns": 5725462459,
+        "rows": 1229859,
+        "plan": "Insert on sel_33  (cost=107060.79..252991.92 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Hash Join  (cost=107060.79..252991.92 rows=3790889 width=28)\n        Hash Cond: ((c.order_id = s.ptb_k1) AND (c.order_line_no = s.ptb_k2))\n        -\u003e  Seq Scan on shipment_lines c  (cost=0.00..110493.75 rows=6749975 width=12)\n        -\u003e  Hash  (cost=64067.89..64067.89 rows=2866193 width=6)\n              -\u003e  Seq Scan on sel_31 s  (cost=0.00..64067.89 rows=2866193 width=6)\n                    Filter: ((ptb_via = ANY ('{d,c}'::bpchar[])) AND (ptb_gen = 2))"
+      },
+      {
+        "step": "Down, round 4: sales_order_lines → invoice_lines",
+        "duration_ns": 5221649458,
+        "rows": 823309,
+        "plan": "Insert on sel_15  (cost=0.86..12.91 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Nested Loop  (cost=0.86..12.91 rows=1 width=28)\n        -\u003e  Index Scan using sel_31_ptb_gen_idx on sel_31 s  (cost=0.43..4.45 rows=1 width=6)\n              Index Cond: (ptb_gen = 3)\n              Filter: (ptb_via = ANY ('{d,c}'::bpchar[]))\n        -\u003e  Index Scan using invoice_lines_order_id_order_line_no_idx on invoice_lines c  (cost=0.43..8.45 rows=1 width=12)\n              Index Cond: ((order_id = s.ptb_k1) AND (order_line_no = s.ptb_k2))"
+      },
+      {
+        "step": "Down, round 4: sales_order_lines → shipment_lines",
+        "duration_ns": 5138580458,
+        "rows": 767544,
+        "plan": "Insert on sel_33  (cost=0.86..12.91 rows=0 width=0)\n  Conflict Resolution: NOTHING\n  -\u003e  Nested Loop  (cost=0.86..12.91 rows=1 width=28)\n        -\u003e  Index Scan using sel_31_ptb_gen_idx on sel_31 s  (cost=0.43..4.45 rows=1 width=6)\n              Index Cond: (ptb_gen = 3)\n              Filter: (ptb_via = ANY ('{d,c}'::bpchar[]))\n        -\u003e  Index Scan using shipment_lines_order_id_order_line_no_idx on shipment_lines c  (cost=0.43..8.45 rows=1 width=12)\n              Index Cond: ((order_id = s.ptb_k1) AND (order_line_no = s.ptb_k2))"
+      },
+      {
+        "step": "Up, round 1: invoices → sales_orders",
+        "duration_ns": 4108744333,
+        "rows": 732636
+      },
+      {
+        "step": "Up, round 1: sales_order_lines → stock_levels",
+        "duration_ns": 4049256375,
+        "rows": 676211
+      },
+      {
+        "step": "Down, round 3: sales_order_lines → invoice_lines",
+        "duration_ns": 3828530750
+      },
+      {
+        "step": "Up, round 1: invoice_lines → invoices",
+        "duration_ns": 3771217375,
+        "rows": 705851
+      },
+      {
+        "step": "Up, round 1: invoices → addresses",
+        "duration_ns": 3763977875,
+        "rows": 778109
+      },
+      {
+        "step": "Up, round 1: shipment_lines → shipments",
+        "duration_ns": 3654000625,
+        "rows": 646724
+      },
+      {
+        "step": "Up, round 1: sales_orders → addresses",
+        "duration_ns": 3335279083,
+        "rows": 567024
+      }
+    ],
+    "build_steps": [
+      {
+        "step": "foreign key sales_order_lines_stock_fk",
+        "duration_ns": 6232259375
+      },
+      {
+        "step": "unique sales_orders_order_number_key",
+        "duration_ns": 4904255541
+      },
+      {
+        "step": "foreign key shipment_lines_order_line_fk",
+        "duration_ns": 4180877333
+      },
+      {
+        "step": "foreign key invoice_lines_order_line_fk",
+        "duration_ns": 3298472958
+      },
+      {
+        "step": "index sales_order_lines_warehouse_id_product_id_idx",
+        "duration_ns": 2037648209
+      },
+      {
+        "step": "primary key persons_pkey",
+        "duration_ns": 1756232667
+      },
+      {
+        "step": "foreign key sales_order_lines_product_id_fk",
+        "duration_ns": 1421648375
+      },
+      {
+        "step": "foreign key sales_orders_ship_to_address_id_fk",
+        "duration_ns": 1420310833
+      },
+      {
+        "step": "index customer_contacts_person_bsn_idx",
+        "duration_ns": 1323675708
+      },
+      {
+        "step": "index sales_order_lines_product_id_idx",
+        "duration_ns": 1245524875
+      },
+      {
+        "step": "foreign key shipments_ship_to_address_id_fk",
+        "duration_ns": 1213032792
+      },
+      {
+        "step": "foreign key sales_order_lines_order_id_fk",
+        "duration_ns": 1142884958
+      },
+      {
+        "step": "unique shipments_shipment_number_key",
+        "duration_ns": 1009447792
+      }
+    ]
+  }
+}
