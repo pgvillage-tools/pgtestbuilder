@@ -41,7 +41,12 @@ func newTablesView(u *appUI) *tablesView {
 
 	tv.filter = widget.NewEntry()
 	tv.filter.SetPlaceHolder("Filter by name, or a pattern: his_% (% or * = any text)")
-	tv.filter.OnChanged = func(string) { tv.rebuild() }
+	tv.filter.OnChanged = func(s string) {
+		tv.rebuild()
+		if isEasterEgg(s) {
+			u.showEasterEgg(func() { tv.filter.SetText("") })
+		}
+	}
 
 	filters := []string{filterAll, filterCandidates}
 	filters = append(filters, classLabels()...)
@@ -145,6 +150,7 @@ func (tv *tablesView) setClass(name string, c Class) {
 	if ch == nil || ch.Class == c {
 		return
 	}
+	dlogf("action", name, "class %s -> %s", ch.Class, c)
 	if ch.Class == ClassIgnore && tv.u.prof != nil && tv.u.prof.DetectedAt != nil {
 		tv.u.log("Table " + name + " is copied now: run Detect again to check its content (ignored tables are not sampled)")
 	}
@@ -242,8 +248,8 @@ func (tv *tablesView) updateSummary() {
 			driving = append(driving, fmt.Sprintf("%s %s%%", n, fmtPercent(ch.Percent)))
 		}
 	}
-	text := fmt.Sprintf("%d tables:  %d Full · %d Driving · %d Follow · %d Ignore   (%d ★ candidates, small = up to %s rows)",
-		len(u.cat.Names), count[ClassFull], count[ClassDriving], count[ClassFollow], count[ClassIgnore],
+	text := fmt.Sprintf("%d tables:  %d Full · %d Driving · %d Follow · %d Parent only · %d Ignore   (%d ★ candidates, small = up to %s rows)",
+		len(u.cat.Names), count[ClassFull], count[ClassDriving], count[ClassFollow], count[ClassParent], count[ClassIgnore],
 		cand, fmtCount(SmallLimit(u.cat)))
 	if len(driving) > 0 {
 		text += "\nDriving: " + strings.Join(driving, ", ")

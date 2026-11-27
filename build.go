@@ -63,18 +63,17 @@ func RunSteps(ctx context.Context, tx TxExec, steps []Step, retry bool, progress
 			if progress != nil {
 				progress(done, total, st)
 			}
-			if err := tx.Exec(ctx, "SAVEPOINT ptb_step"); err != nil {
-				return warnings, err
-			}
+			// One round trip per step: the savepoint, the statement and the
+			// release go as one multi-statement query (simple protocol, no
+			// parameters). When the statement fails, the transaction is aborted
+			// after the savepoint was set, so ROLLBACK TO SAVEPOINT below works as
+			// with separate calls. The newline ends a trailing "--" comment.
 			t0 := time.Now()
-			err := tx.Exec(ctx, st.SQL)
+			err := tx.Exec(ctx, "SAVEPOINT ptb_step;\n"+st.SQL+"\n;\nRELEASE SAVEPOINT ptb_step")
 			if timed != nil {
 				timed(st, time.Since(t0))
 			}
 			if err == nil {
-				if err := tx.Exec(ctx, "RELEASE SAVEPOINT ptb_step"); err != nil {
-					return warnings, err
-				}
 				ok++
 				done++
 				continue
@@ -143,7 +142,9 @@ func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, 
 	}
 	phaseStart := time.Now()
 	mark := func(name string) {
-		rep.Phases = append(rep.Phases, PhaseTime{name, time.Since(phaseStart)})
+		d := time.Since(phaseStart)
+		rep.Phases = append(rep.Phases, PhaseTime{name, d})
+		dlog("phase", name, d, -1, "Build phase done")
 		phaseStart = time.Now()
 	}
 	for _, s := range []string{
@@ -175,6 +176,7 @@ func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, 
 		w, err := RunSteps(ctx, tx, steps, retry, func(done, total int, s Step) {
 			say(fmt.Sprintf("%s %d/%d: %s %s", name, done+1, total, s.Kind, s.Name))
 		}, func(s Step, d time.Duration) {
+			dlog(s.Kind, s.Name, d, -1, name)
 			if d >= time.Second {
 				rep.Steps = append(rep.Steps, StepTime{Step: s.Kind + " " + s.Name, D: d})
 			}
@@ -209,9 +211,11 @@ func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, 
 				name = t.Schema + "." + t.Name
 			}
 			say(fmt.Sprintf("Analyze %d/%d: %s", i+1, len(p.Tables), name))
+			t0 := time.Now()
 			if err := tx.Exec(ctx, "ANALYZE "+t.String()); err != nil {
 				return rep, fmt.Errorf("ANALYZE %s: %w", name, err)
 			}
+			dlog("analyze", name, time.Since(t0), -1, "ANALYZE")
 		}
 	}
 	if load != nil {

@@ -17,7 +17,8 @@ import (
 type MaskAudit struct {
 	Time              time.Time      `json:"time"`
 	Source            string         `json:"source"`
-	SourceServer      string         `json:"source_server"` // product as version() reports it
+	SourceServer      string         `json:"source_server"`  // product as version() reports it
+	SourceIndexes     string         `json:"source_indexes"` // temporary source indexes of this run ("none" or the list)
 	SourceSchema      string         `json:"source_schema"`
 	Target            string         `json:"target"`
 	TargetSchema      string         `json:"target_schema"`
@@ -89,14 +90,15 @@ type AuditKeyGroup struct {
 
 // AuditContext is what the report needs to know about the Build besides masking.
 type AuditContext struct {
-	Tables       []string                // all tables, in order
-	Choices      map[string]*TableChoice // class per table
-	VirtualFKs   []VirtualFK
-	DetectedAt   *time.Time
-	PolicyStatus string        // see appUI.policyStatus
-	SourceServer string        // ServerInfo.Product of the source
-	Total        time.Duration // whole Build (0 = unknown)
-	Report       *BuildReport  // phases, steps and copies of the Build (nil = no timing)
+	Tables        []string                // all tables, in order
+	Choices       map[string]*TableChoice // class per table
+	VirtualFKs    []VirtualFK
+	DetectedAt    *time.Time
+	PolicyStatus  string        // see appUI.policyStatus
+	SourceServer  string        // ServerInfo.Product of the source
+	SourceIndexes string        // SourceIndexAudit of the indexes created for this run
+	Total         time.Duration // whole Build (0 = unknown)
+	Report        *BuildReport  // phases, steps and copies of the Build (nil = no timing)
 }
 
 // localeSummary: every locale with where it came from (file with its
@@ -123,7 +125,8 @@ func NewMaskAudit(m *Masker, src, tgt ConnSettings, seed uint64, pol *MaskPolicy
 		Seed: seed, PolicyFingerprint: policyFingerprint(pol), Locale: locale,
 		BuildKey: "random, for this Build only; not stored", OSUser: osUser(),
 		DetectedAt: ctx.DetectedAt, PolicyStatus: ctx.PolicyStatus, SourceServer: ctx.SourceServer,
-		Counts: m.Counts(), Columns: m.Columns,
+		SourceIndexes: ctx.SourceIndexes,
+		Counts:        m.Counts(), Columns: m.Columns,
 		VirtualFKs: append([]VirtualFK{}, ctx.VirtualFKs...),
 	}
 	if pol != nil {
@@ -292,6 +295,9 @@ func (a *MaskAudit) Text() string {
 	if a.SourceServer != "" {
 		fmt.Fprintf(&b, "            %s\n", a.SourceServer)
 	}
+	if a.SourceIndexes != "" {
+		fmt.Fprintf(&b, "Temporary source indexes: %s\n", a.SourceIndexes)
+	}
 	fmt.Fprintf(&b, "Target:     %s %s %s\n", a.Target, schemaWord(a.TargetSchema), a.TargetSchema)
 	fmt.Fprintf(&b, "Seed:       %d\n", a.Seed)
 	fmt.Fprintf(&b, "Run by:     %s (operating-system user)\n", dash(a.OSUser))
@@ -358,6 +364,9 @@ func (a *MaskAudit) Text() string {
 	var tl []string
 	for _, t := range a.Tables {
 		cls := string(t.Class)
+		if t.Class == ClassParent {
+			cls = "parent only"
+		}
 		if t.Class == ClassDriving {
 			cls = fmt.Sprintf("driving %g%%", t.Percent)
 		}
@@ -568,6 +577,7 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		{"Build", a.Time.Format("2006-01-02 15:04:05 MST")},
 		{"Source", a.Source + " " + schemaWord(a.SourceSchema) + " `" + a.SourceSchema + "`"},
 		{"Source server", dash(a.SourceServer)},
+		{"Temporary source indexes", dash(a.SourceIndexes)},
 		{"Target", a.Target + " " + schemaWord(a.TargetSchema) + " `" + a.TargetSchema + "`"},
 		{"Seed", fmt.Sprint(a.Seed)},
 		{"Run by", dash(a.OSUser) + " (operating-system user)"},
@@ -603,7 +613,8 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 				}
 			}
 			if n > 0 {
-				b.WriteString("\nQuery plans of these steps, as PostgreSQL chose them just before the step ran (EXPLAIN, not executed):\n")
+				b.WriteString("\nQuery plans of these steps, as PostgreSQL chose them just before the step ran (EXPLAIN, not executed; " +
+					"on smaller tables the plan is only asked for after a slow step, and then says so):\n")
 				for _, st := range a.Timing.SelectionSteps {
 					if st.Plan == "" {
 						continue
@@ -727,6 +738,9 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 	var tr [][]string
 	for _, t := range a.Tables {
 		cls := string(t.Class)
+		if t.Class == ClassParent {
+			cls = "parent only"
+		}
 		if t.Class == ClassDriving {
 			cls = fmt.Sprintf("driving %g%%", t.Percent)
 		}
@@ -756,6 +770,7 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		"date":                a.Time.Format("2006-01-02"),
 		"source":              a.Source,
 		"source_server":       a.SourceServer,
+		"source_indexes":      dash(a.SourceIndexes),
 		"target":              a.Target,
 		"seed":                fmt.Sprint(a.Seed),
 		"rows_copied":         fmtCount(copied),

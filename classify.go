@@ -12,10 +12,11 @@ const (
 	ClassFull    Class = "full"
 	ClassDriving Class = "driving"
 	ClassFollow  Class = "follow"
+	ClassParent  Class = "parent" // parent only: rows only as parents of selected rows, never as their children
 	ClassIgnore  Class = "ignore"
 )
 
-var classOrder = []Class{ClassFull, ClassDriving, ClassFollow, ClassIgnore}
+var classOrder = []Class{ClassFull, ClassDriving, ClassFollow, ClassParent, ClassIgnore}
 
 func (c Class) Label() string {
 	switch c {
@@ -25,6 +26,8 @@ func (c Class) Label() string {
 		return "Driving"
 	case ClassIgnore:
 		return "Ignore"
+	case ClassParent:
+		return "Parent only"
 	default:
 		return "Follow"
 	}

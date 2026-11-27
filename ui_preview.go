@@ -199,6 +199,7 @@ func (pv *previewView) refresh() {
 
 func (u *appUI) onCalculate() {
 	if u.calcCancel != nil {
+		dlogf("action", "", "Calculate: Cancel clicked")
 		u.calcCancel() // the button says Cancel while running
 		return
 	}
@@ -220,11 +221,16 @@ func (u *appUI) onCalculate() {
 		dialog.ShowError(err, u.w)
 		return
 	}
+	// temporary source indexes first, when they would help (ui_srcidx.go)
+	u.withSourceIndexes(x, "Calculate", func() { u.runCalculate(x, seed) })
+}
 
+func (u *appUI) runCalculate(x *Selector, seed uint64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	u.calcCancel = cancel
 	u.calcBtn.SetText("Cancel")
 	u.progress.SetValue(0)
+	dlogBeginRun("calculate")
 	u.log(fmt.Sprintf("Calculating the selection (seed %d) ...", seed))
 	start := time.Now()
 	x.SetSlowLog(func(s string) { u.log("Slow: " + s) })
@@ -241,7 +247,17 @@ func (u *appUI) onCalculate() {
 		res, err := RunSelection(ctx, src, x)
 		// Check this before cancel() below: cancel() itself marks ctx as cancelled.
 		cancelled := ctx.Err() != nil
+		outcome := "done"
+		switch {
+		case cancelled:
+			outcome = "cancelled"
+		case err != nil:
+			outcome = "failed"
+			dlog("error", "", -1, -1, "Calculate failed: "+err.Error())
+		}
+		total := time.Since(start)
 		fyne.Do(func() {
+			defer dlogEndRun(outcome, total, runPhases(res, nil))
 			cancel()
 			u.calcCancel = nil
 			u.calcBtn.SetText("Calculate")

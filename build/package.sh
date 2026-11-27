@@ -404,7 +404,7 @@ fyne_cross() {
 	rm -rf "$src" && mkdir -p "$src" || { fail "$os" "cannot create $src"; return 1; }
 	if ! (cd "$ROOT" && COPYFILE_DISABLE=1 tar -cf - --exclude '._*' --exclude '.DS_Store' \
 		--exclude './dist' --exclude './fyne-cross' --exclude './profiles' --exclude './audit' \
-		--exclude './policies' --exclude './locales' .) | (cd "$src" && tar -xf -); then
+		--exclude './policies' --exclude './locales' --exclude './logs' .) | (cd "$src" && tar -xf -); then
 		fail "$os" "copying the sources to $src failed"
 		return 1
 	fi

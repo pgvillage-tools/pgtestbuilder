@@ -1,0 +1,195 @@
+{
+  "time": "2026-11-25T11:24:11.036606+01:00",
+  "source": "postgres@192.168.178.140:5432/nibble",
+  "source_server": "PostgreSQL 18.6",
+  "source_schema": "nibdem",
+  "target": "postgres@192.168.178.140:5432/nibble",
+  "target_schema": "ni_nibdem",
+  "seed": 174823147,
+  "policy": "default",
+  "policy_fingerprint": "6bf6d230a861",
+  "policy_status": "the rules were saved with this policy",
+  "locale": "NL",
+  "locales": "NL file 775ed9341db0, DE file a58d8d789906, UK file 98c9547cafe8, ES file d1f441a1a9e8",
+  "os_user": "robert",
+  "build_key": "random, for this Build only; not stored",
+  "detected_at": "2026-11-25T11:23:00.398976+01:00",
+  "counts": {
+    "masked": 4
+  },
+  "tables": [
+    {
+      "name": "departments",
+      "class": "full",
+      "rows": 8
+    },
+    {
+      "name": "employee_projects",
+      "class": "follow",
+      "rows": 2000
+    },
+    {
+      "name": "employees",
+      "class": "follow",
+      "rows": 2715
+    },
+    {
+      "name": "projects",
+      "class": "driving",
+      "percent": 10,
+      "rows": 100
+    }
+  ],
+  "virtual_fks": [],
+  "methods": [
+    {
+      "method": "fake_email",
+      "columns": 1,
+      "rows": 2715
+    },
+    {
+      "method": "fake_first_name",
+      "columns": 1,
+      "rows": 2715
+    },
+    {
+      "method": "fake_last_name",
+      "columns": 1,
+      "rows": 2715
+    },
+    {
+      "method": "noise",
+      "columns": 1,
+      "rows": 2715
+    }
+  ],
+  "key_groups": null,
+  "columns": [
+    {
+      "table": "employees",
+      "column": "email",
+      "type": "text",
+      "category": "email",
+      "method": "fake_email",
+      "locale": "NL",
+      "status": "masked",
+      "effective_options": {
+        "domain": "example.invalid",
+        "hash_chars": 16
+      },
+      "rows": 2715
+    },
+    {
+      "table": "employees",
+      "column": "first_name",
+      "type": "text",
+      "category": "first_name",
+      "method": "fake_first_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 2715
+    },
+    {
+      "table": "employees",
+      "column": "last_name",
+      "type": "text",
+      "category": "last_name",
+      "method": "fake_last_name",
+      "locale": "NL",
+      "status": "masked",
+      "rows": 2715
+    },
+    {
+      "table": "employees",
+      "column": "salary",
+      "type": "numeric(10,2)",
+      "category": "salary",
+      "method": "noise",
+      "options": {
+        "percent": 10
+      },
+      "status": "masked",
+      "effective_options": {
+        "decimals": 2,
+        "percent": 10
+      },
+      "rows": 2715
+    }
+  ],
+  "timing": {
+    "total_ns": 2889000000,
+    "selection_ns": 506449583,
+    "selection_phases": [
+      {
+        "name": "driving + full",
+        "duration_ns": 88000125
+      },
+      {
+        "name": "down",
+        "duration_ns": 59992125
+      },
+      {
+        "name": "orphans",
+        "duration_ns": 28077458
+      },
+      {
+        "name": "up",
+        "duration_ns": 265343083
+      },
+      {
+        "name": "counts",
+        "duration_ns": 65020583
+      }
+    ],
+    "build_phases": [
+      {
+        "name": "structure",
+        "duration_ns": 149065667
+      },
+      {
+        "name": "data copy",
+        "duration_ns": 218983958
+      },
+      {
+        "name": "keys, indexes, views",
+        "duration_ns": 317518750
+      },
+      {
+        "name": "comments, grants, refresh",
+        "duration_ns": 458
+      },
+      {
+        "name": "analyze",
+        "duration_ns": 149301375
+      },
+      {
+        "name": "owners",
+        "duration_ns": 119540500
+      }
+    ],
+    "copies": [
+      {
+        "table": "employees",
+        "rows": 2715,
+        "duration_ns": 143747875
+      },
+      {
+        "table": "employee_projects",
+        "rows": 2000,
+        "duration_ns": 46898792
+      },
+      {
+        "table": "projects",
+        "rows": 100,
+        "duration_ns": 15794750
+      },
+      {
+        "table": "departments",
+        "rows": 8,
+        "duration_ns": 12502125
+      }
+    ],
+    "selection_steps": null,
+    "build_steps": null
+  }
+}

@@ -3,7 +3,7 @@
 Desktop tool (Go + Fyne, same style as pgdemo) that copies a **referentially sane subset**
 of a PostgreSQL schema into a new schema, for building test databases.
 
-Status (version 1.2.0, 2026-11-19): all 6 stages of this design built and tested (up to 14 million
+Status (version 1.4.0, 2026-11-25): all 6 stages of this design built and tested (up to 14 million
 source rows, see README: Performance). Built since, on top of this design: masking of personal
 data with an audit report (MASKING.md), the command line (`run`), packages for macOS, Windows and
 Linux, locale files and a shared data folder per computer (see section 13). Open work is in TODO.md.
@@ -300,7 +300,7 @@ Go module with Fyne 2.8.2 and pgx 5 (same as pgdemo). README.md lists every file
 
 Built after these stages: masking M1–M5 (MASKING.md §9), audit report with template and PDF,
 command line, packages, releases 1.0.0 (2026-11-16), 1.0.1 and 1.1.0 (2026-11-18), 1.2.0
-(2026-11-19).
+(2026-11-19), 1.2.1 (2026-11-23), 1.3.0 and 1.4.0 (2026-11-25).
 
 ## 12. Open points for later
 
@@ -327,3 +327,9 @@ command line, packages, releases 1.0.0 (2026-11-16), 1.0.1 and 1.1.0 (2026-11-18
 | Tables tab: name patterns (`his_%`) and *Set class for shown tables...* (1.2.0) | README.md |
 | *Detect* on large schemas: ignored and empty tables skipped, text read up to 4,000 characters, a failing table skipped (1.2.0) | MASKING.md §3 |
 | Schema list without empty schemas; relationship suggestions with an ignored table left out (1.2.0) | README.md |
+| Server product (`version()`) in the checks and the audit report, warning for PostgreSQL forks such as EDB (1.2.1) | README.md: Requirements |
+| Detailed log: every SQL statement (pgx tracer), Build step, copy and selection step with its duration, "Where the time went" per run; a file per session in `logs/`, `run --log detailed` (1.3.0) | README.md: Detailed log |
+| Log analyser: per run phases, slowest steps, kinds, tables, SQL kinds, errors, two runs compared; report as .md and .pdf; `pgTestBuilder analyse` (1.3.0) | README.md: Log analyser |
+| Fewer round trips: EXPLAIN in advance only for selection steps on tables above 100,000 rows (else afterwards, for a slow step); one call per Build step (savepoint, statement, release); no ANALYZE of key tables below 1,000 rows in the full passes (1.3.0) | TODO.md: 1.3.0 |
+| Temporary source indexes: missing FK indexes for the "down" steps on child tables above 10,000 rows, created only with approval (CREATE INDEX CONCURRENTLY, `nibptb_`), dropped after the Build; never copied; `--source-indexes create` (1.4.0) | README.md |
+| About window with the Nibbler animation (`internal/nibbler`, shared with QNibbler), Help menu (1.4.0) | README.md |

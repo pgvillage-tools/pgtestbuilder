@@ -1,6 +1,6 @@
 # TODO – pgTestBuilder
 
-Status of 2026-11-19. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
+Status of 2026-11-25. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
 
 ## Open
 
@@ -18,8 +18,338 @@ Status of 2026-11-19. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    Bouw 2 B.V."): realistic and guaranteed unique, but the same company can get another number
    in another table. Open: A or B, number before or after the legal form.
 
-**Next release: pgTestBuilder 1.2.1** (`build/VERSION` is 1.2.1, work started 2026-11-19;
-1.2.0 is frozen and unchanged in `releases/pgTestBuilder/1.2.0/`). In it so far:
+3. **Recurring ~100 ms delays** (found 2026-11-25 in Robert's log analysis, to investigate)
+   Almost every kind of statement has an average of 10-13 ms but a maximum of 94-104 ms (SELECT,
+   INSERT, CREATE INDEX, ALTER TABLE, ANALYZE, CREATE FUNCTION). Such a uniform maximum suggests
+   a delay outside the statements: network or server, e.g. TCP delayed acknowledgement (~100 ms
+   with small packets). To check: many small statements with psql and \timing against
+   192.168.178.140 (same spikes or not); count the ~100 ms statements in a detailed log; another
+   server or a local connection for comparison. pgTestBuilder may not be the cause.
+
+4. **"Missing parent: set NULL" for real foreign keys** (idea 2026-11-26, to design)
+   Now every parent that a selected row points to is copied, because the foreign key is created
+   in the target (e.g. Nibble: 96 parent companies via customers.parent_customer_id; Nibble mini:
+   753 owners of addresses that selected rows point to). Idea: an option per real foreign key,
+   "missing parent: copy it (default) / set the column to NULL", as virtual FKs already have
+   ("orphans: set NULL"). Then the parent is not copied and the reference is emptied in the copy.
+   Only for columns that may be NULL (not for NOT NULL columns or primary key parts); changes the
+   data (a subsidiary loses its parent), so it shows in the Preview and the audit report.
+   To decide: where to set it (Relationships tab per foreign key), multi-column keys (all
+   columns NULL), and the interplay with masking of the same column.
+
+**Next release: pgTestBuilder 1.4.1** (`build/VERSION` is 1.4.1, work started 2026-11-25;
+1.4.0 is frozen and unchanged in `releases/pgTestBuilder/1.4.0/`). In it so far:
+- **Table class "Parent only"** (built 2026-11-26, tested by Robert on Nibble mini (nibmini_lrg),
+  seed 690339688, customers 10% driving: addresses Follow 35,937 rows (17.3%), customers 2,541,
+  orders 4,046, invoices 3,641, shipments 2,882, the hint on addresses; addresses Parent only
+  28,631 rows (13.8%), customers 1,753 (+753 owners of addresses that selected rows point to),
+  orders 3,068, invoices 2,757, shipments 2,295, order_lines 9,204: the order chain exactly the
+  ~10.2% of the driving customers; the approved design below; the hint "consider Parent only"
+  now comes first in the notes of its table, so a narrow Notes column does not cut it off;
+  tested by Robert 2026-11-27):
+  class "parent" ("Parent only" in the window), between Follow and Ignore; the selection leaves
+  out every "down" step into such a table (as for Full and Driving); its rows come only through
+  "up" steps (rows selected via up are never followed down, so it pulls no children either).
+  Preview notice "parent only, N rows as parents of selected rows; children not followed";
+  Relationships tab: its foreign keys unticked and greyed with "not followed (parent only)",
+  virtual FKs with that note; Tables summary counts it; audit report "parent only". No
+  suggestion. The temporary source indexes skip it automatically (no "down" steps).
+- **Where the rows come from** (built 2026-11-26, tested by Robert on Nibble mini (counts, hint on addresses); Robert's question "can we show
+  WHAT others?"): the selection counts per relationship the rows each step adds (children of a
+  parent, parents for a child). Preview notices: driving tables "10% chosen + 60 rows needed by
+  other selected rows: addresses 32 · orders 28"; other tables with more than one source
+  "children of: customers 300 · addresses 45", "parents for: ...". Hint on a Follow table that
+  passes rows down into a table a driving table also reaches: "45 rows of orders came in through
+  addresses, not through a driving table: consider "Parent only" for addresses". Tested in the
+  sandbox (PostgreSQL 16, a mini schema like Nibble mini: 1,000 customers 10% driving, 2,000
+  addresses, 3,000 orders with 20% to another customer's address): Follow 345 orders / 160
+  customers with the hint; Parent only 300 orders / 135 customers ("needed by: addresses 35").
+- **Smarter temporary source indexes** (built 2026-11-25, still to check; the design below): an
+  index is only proposed when its "down" step reads less than 2% of the child table (share =
+  selected rows of the parent / all its rows), from the last Calculate (the Preview result), else
+  estimated from the classes; others are not listed. The window shows per index "reads ~0.4%"
+  ("(estimate)" before the first Calculate) and "last Calculate: 14.2 s in these steps"; with an
+  empty Seed field a line advises a fixed seed to compare. The command line estimates from the
+  classes. Tested in the sandbox: the share (driving, full, follow, from a result), the step time
+  from the result, the share text. To check on nibsec_10m: 10% (nothing proposed) and 0.1-1%.
+  Design: **Smarter temporary source indexes** (approved by Robert 2026-11-25)
+     The proposal now only looks at the size of the child table (> 10,000 rows). An index only helps
+     when a "down" step looks up relatively few parent keys; with millions of keys PostgreSQL
+     prefers a full scan with a hash join (nibsec_10m at 10%: customer_contacts -> sales_orders, 2M
+     keys, 30M rows, index not used). Ideas: (a) base the proposal on the last Calculate (detailed
+     log, or the Preview: keys per step against the table size); (b) show per index what it would
+     have saved in the last Calculate ("~14 s"); (c) a short note in the window: "helps most with
+     small selections". Also: remind to use a fixed seed when comparing runs.
+     Design (Robert's choices 2026-11-25):
+     - Rule: an index is only proposed when the "down" step reads a small share of the child table:
+       share = selected rows of the parent / all rows of the parent; propose when the share is
+       below **2%** (and the child table above 10,000 rows, as now). Not useful: **hidden** (not
+       listed); when nothing is useful, no window.
+     - Numbers: after a Calculate the Preview result (selected rows per table, exact); before the
+       first Calculate an estimate from the classes (driving p% -> p%, full -> 100%, follow -> the
+       highest driving percentage, the cautious choice).
+     - Window: per index the share ("reads ~0.4%") and what it would have saved: the time of the
+       "down" steps of that relationship in the last Calculate (steps of 1 s or more, from the
+       selection result). Hint at "... without indexes" when the Seed field is empty: "To compare
+       with and without indexes, fill in a fixed seed".
+     - Command line: the same rule for --source-indexes create (and for the advice).
+     - Test: nibsec_10m at 10% (nothing proposed) and at 0.1-1% (proposed and used).
+
+  Design: **Table class "Parent only"** (approved by Robert 2026-11-26)
+     A one-way street: the table only gets the rows that other selected rows point to (their
+     parents, "up"); it never gets rows as children of selected rows ("down"). E.g. addresses: a
+     selected customer brings its address, but the addresses never pull in all orders, invoices and
+     shipments that use them.
+     - Effect: every "down" step into the table is left out (as if Follow were unticked on all its
+       foreign keys, real and virtual); its own parents still come along (the foreign keys hold).
+     - Name: "Parent only" (Robert's term). Not suggested by pgTestBuilder for now: the DBA chooses
+       it; later, when practice shows which tables get it, maybe a suggestion.
+     - Tables tab: a class like the others, also in "Set class for shown tables...". Relationships
+       tab: the foreign keys of such a table show "not followed (parent only)" and cannot be ticked
+       there (change the class instead).
+     - Preview: "added as children" stays empty; a notice per table, e.g. "addresses: parent only,
+       12,000 rows as parents of selected rows; children not followed".
+     - Profile and command line: saved like the other classes; run does the same. Audit report: the
+       class "parent only" in the table list.
+
+**Released: pgTestBuilder 1.4.0** (frozen 2026-11-25, `releases/pgTestBuilder/1.4.0/`, see
+`RELEASE-1.4.0.md`). Packages built by Robert 2026-11-25 and in the release folder, SHA256SUMS
+over all 5 files (checked); the Linux program says "pgTestBuilder 1.4.0" and lists
+--source-indexes in its help (checked in the sandbox). Sources also in Robert's git.
+Measured on nibsec_10m (10% driving, 2026-11-25): the 3 indexes (30M + 10M + 5M rows) took 34 s to
+create but were not used: the "down" steps look up the children of millions of selected rows, so
+PostgreSQL reads the table with a hash join (plan in the log). The two runs had different seeds
+(111.7M vs 198.6M rows selected), so their times do not compare. See open item 4. Contents of
+1.4.0:
+- **About window** (built 2026-11-25, tested by Robert; as in QNibbler): menu Help → About
+  pgTestBuilder (macOS menu bar; a menu row on Windows and Linux). Icon, name and version,
+  "Nibble-IT – small, safe test databases from production data", the Nibbler animation
+  (internal/nibbler/nibbler.go copied unchanged from QNibbler), "Coded with love by Robert de Laat
+  – www.nibble-it.nl", and in small print: data folder (and why), masking policy (fingerprint),
+  locales, audit reports, detailed logs (and this session's file), the source (product).
+  build/package.sh now also leaves logs/ out of the fyne-cross copy. The source archive of 1.4.0
+  must include internal/.
+- **Temporary source indexes** (built 2026-11-25; tested by Robert on nibsecl: 1 index proposed,
+  created, used by Calculate and Build, dropped after the Build; first a crash when the window
+  opened (a checkbox ticked before it was in the list), fixed; the log analyser now lists the
+  source indexes in its Overview (they are made before a run starts); buttons made clearer after
+  Robert's question: [Cancel] [Copy SQL] [Calculate/Build without indexes] [Create N and
+  calculate/build], Cancel stops the Calculate or Build. After Robert's question (compare with and
+  without): the window comes every time and lists missing AND existing helpful indexes; a tick
+  means "there for this run" (missing + ticked: created, existing + unticked: dropped; the main
+  button says "Calculate: create 1, drop 1"); "... without indexes" drops ours; "Don't ask again in
+  this session" keeps them as they are; button "Drop temporary indexes (N)" in the bottom bar,
+  only shown while they exist (ours, and leftovers kept at connecting); "Don't ask again" is reset
+  when the indexes are dropped (the button, after the Build, another source), tested by Robert
+  apart from this reset; the question only comes when a helpful index is missing (all there, e.g.
+  the Build after a Calculate that created them: no question, a Log line), after Robert found the
+  question at Build unexpected; tested by Robert 2026-11-25 13:50 on nibsecl with the detailed
+  log: index nibptb_sales_orders_contact_id_customer_id created (35 ms) at Calculate, Build without
+  a question using it, dropped after the Build (44 ms); the analyser lists both; the approved design
+  below).
+  Only what helps pgTestBuilder's own run (Robert, 2026-11-25): the "down" steps of the selection
+  look up child rows by their foreign-key columns; up-steps and the copy use primary or unique
+  keys, which are indexed already. So proposals are only: the FK columns of a followed
+  relationship (real or virtual) on a child table above 10,000 rows without a valid btree index
+  starting with those columns (any order; partial and expression indexes do not count);
+  partitioned tables are left out (CONCURRENTLY is not possible there). Window: before
+  Calculate and Build, "Temporary indexes on the source (N)" with a checkbox per index (rows,
+  relationships), [Run without] (not asked again in this session; the SQL goes to the Log as
+  "Index advice"), [Copy SQL], [Create N and run]; a progress window with Cancel; not the owner
+  or a standby: advice only. Dropped after the Build (done, failed or cancelled), when another
+  source is chosen (on the old source) and at closing; on connecting, nibptb_ indexes this
+  session did not make are listed with the question to drop them. Never copied (ddl_sql.go
+  leaves nibptb_ out). Audit report: "Temporary source indexes" ({{source_indexes}}). Command
+  line: --source-indexes advice (default, SQL in the run log) or create (dropped at the end of
+  the run). Startup line 3 changed. Tested in the sandbox (PostgreSQL 16): the index query
+  (expression column, partial index, ours), the owner check (not the owner: false), CREATE and
+  DROP INDEX CONCURRENTLY with the nibptb_ name. Not tested here: the window, a real run.
+  Design: **Temporary source indexes** (approved by Robert 2026-11-25)
+   Goal: speed up the selection with indexes on the source, created only with the DBA's approval
+   and dropped again. Whether the source may be changed is the DBA's decision: a login without the
+   rights only gets advice (e.g. read-only on production; allowed on a production clone).
+   - Finding: before the selection of a Calculate or Build, for every relationship the selection
+     follows (real and virtual FKs) the child table needs an index starting with the FK columns.
+     Only tables with more than 10,000 rows (statistics). An existing index that starts with those
+     columns counts; `nibptb_` indexes never count as existing ones.
+   - Question: a window lists them (table, columns, rows, which relationship), with a checkbox per
+     index and the buttons "Run without", "Copy SQL" and "Create N and run". Text says they stay
+     until the Build is done or pgTestBuilder closes.
+   - Advice only (with the SQL) when the login may not create them (not the table owner) or the
+     source is a standby (`pg_is_in_recovery()`).
+   - Names: prefix `nibptb_`, e.g. `nibptb_orders_customer_id`. Created with CREATE INDEX
+     CONCURRENTLY outside the snapshot transaction; an invalid index after a failure is dropped
+     at once.
+   - Lifetime (option B): kept during the session (later Calculates and the Build reuse them);
+     dropped with DROP INDEX CONCURRENTLY after the Build (done or cancelled), when connecting to
+     another source or schema, and when the program closes. After a crash the next connection
+     finds `nibptb_%` indexes in the source schemas and asks to drop them. While they exist the
+     Log says so.
+   - Never copied to the target. Log: "Source changed temporarily: N indexes created (time) ...
+     dropped"; the detailed log has the time per index; the audit report has a row "Temporary
+     source indexes" (none, or the list with created and dropped).
+   - Command line: advice only by default (in the run log); `--source-indexes create` creates
+     them without asking (scheduled runs on a clone), dropped at the end of the run.
+   - Startup line 3 becomes: "The source is only read, unless you approve temporary indexes;
+     every Build runs in one transaction."
+
+**Released: pgTestBuilder 1.3.0** (frozen 2026-11-25, `releases/pgTestBuilder/1.3.0/`, see
+`RELEASE-1.3.0.md`). Packages built by Robert 2026-11-25 and in the release folder, SHA256SUMS
+over all 5 files (checked); the Linux program says "pgTestBuilder 1.3.0" and its `analyse`
+command wrote a report of a real log (checked in the sandbox). Sources also in Robert's git.
+Known point: the plan of the copy (tables above 100,000 rows) not yet seen on a large schema.
+ Contents of 1.3.0:
+- **Detailed log switch next to Calculate** (2026-11-25, Robert's choice): the checkbox
+  "Detailed log to file" moved from the Log tab to the bottom bar, before Calculate, Structure
+  SQL and Build; the Log tab keeps the file path, "Open detailed log" and "Log analyser".
+- **Fewer ANALYZEs of small key tables** (built 2026-11-25, tested by Robert on nibsecl: ANALYZE
+  statements 240 -> 98 (42 target tables + ~28 key tables per selection), Calculate 6.26 s ->
+  5.48 s, Build 15.24 s -> 14.22 s; "driving + full" 526 -> 153 ms, "orphans" 511 -> 176 ms): the two passes that
+  analyze every key table skip those with fewer than 1,000 rows (and the empty ones); the
+  "doubled" rule is unchanged. Expected on nibsecl: ~60-80 fewer ANALYZEs per selection.
+- **Plan of the copy for large tables** (built 2026-11-25; not yet seen on a large schema): with the detailed log
+  on, the copy of a table above 100,000 rows (statistics) first writes its plan (kind "plan",
+  EXPLAIN in a savepoint on the source snapshot); the analyser's Tables tab shows the top node
+  ("Hash Join", "Nested Loop", ...) as "Copy plan". Tested in the sandbox: the analyser with a
+  plan line. To check on a large schema.
+- **Log analyser** (built 2026-11-25, tested by Robert: window and Save report, report
+  pgTestBuilder_20261125_1207_robert_analysis.md/.pdf; the approved design below). Built as
+  designed: button "Log analyser" in the Log tab (this session's file, else a file chooser in
+  logs/), and in the closing question ([Cancel] [Log analyser] [Keep the log file] [Close and
+  delete]; the analyser stops the closing, close again afterwards); a window with the tabs
+  Overview, Where the time went, Tables (sort, filter), SQL, Errors, Compare runs; "Save report"
+  writes <log>_analysis.md and .pdf into logs/; `pgTestBuilder analyse <logfile>` writes them next
+  to the log file. Extra: "(outside the phases)" shows the time not in a phase (connecting,
+  reading the structure, masking setup, key tables). Compare works between runs of one file.
+  Tested in the sandbox on Robert's two nibsecl logs of 2026-11-25 (overview, phases, tables,
+  SQL kinds, compare build#1 23.3 s vs 14.8 s, the PDF). Not tested here: the window.
+- **Fewer round trips** (built 2026-11-25, tested by Robert on nibsecl with the detailed log:
+  Calculate 9.1 s -> 6.2 s, Build 23.3 s -> 14.8 s; 0 EXPLAINs (all tables below 100,000 rows),
+  "keys, indexes, views" 7.2 s -> 3.0 s, structure 1.2 s -> 0.6 s, owners 1.1 s -> 0.4 s; no
+  errors. Designs below, approved by Robert):
+  EXPLAIN in advance only for selection steps that read a source table above 100,000 rows; a
+  step of 5 s or more without one gets its plan afterwards, marked "plan made after the step"
+  in the Log and the audit report. Every Build step is one call ("SAVEPOINT ptb_step; <statement>
+  ; RELEASE SAVEPOINT ptb_step"); on an error ROLLBACK TO SAVEPOINT as before. Tested in the
+  sandbox (PostgreSQL 16, one multi-statement query per step): a failing step rolls back to the
+  savepoint and the transaction goes on; a trailing "--" comment is no problem. To check by
+  Robert: the same nibsecl Calculate and Build with the detailed log, compared with
+  calculate#1 9.1 s and build#1 23.3 s of 2026-11-25.
+- **Detailed logging** (built 2026-11-25, tested by Robert, done: detailed log file made in the window
+  with Detect, Calculate and Build, each with its "Where the time went"; fixed after his file:
+  counting steps show no rows, no double "(N rows)", the window's result lines now carry the run
+  label; the closing question (Keep the log file, Close and delete) and `run --log detailed`
+  tested by Robert 2026-11-25; the approved design below). Built as
+  designed, with: the Log lines and Detect runs also in the file (Detect gets its own "Where the
+  time went"); the question at closing has [Cancel] [Keep the log file] [Close and delete] (the
+  [Log analyser] button comes with that item); the SQL tracer is always attached but returns at
+  once when the log is off; the Build key is never in a statement (COPY data, see setupMasking),
+  so no redaction is needed. Tested in the sandbox: the file format, multi-line text, the tracer
+  with an error (SQLSTATE, hint, position), savepoints left out, "Where the time went".
+  Not tested here: the window (checkbox, button, closing question) and real pgx (typecheck
+  against stubs only).
+  Design (approved 2026-11-25):
+   Goal: see exactly what the tool does and where the time goes, to debug and to find
+   improvements. The Log tab stays as it is; the details go to a file.
+   - Window: checkbox "Detailed log to file" in the Log tab, **off at every start**; button "Open
+     detailed log" (opens the file in the default editor, or the logs folder when there is no
+     file); the Log tab says where the file is.
+   - Command line: `pgTestBuilder run ... --log detailed`; that file is **kept**, next to the run
+     log in audit/.
+   - File: `logs/` in the data folder, `pgTestBuilder_<yyyymmdd>_<hhmm>_<OS user>.log` (command
+     line: `run_` in the name). The window **deletes its file when the program closes**, unless
+     the user chooses "Keep the log file" (see item 5); after a crash the file stays (the user
+     deletes it). Fixed line format (time, run, kind, object, duration, rows, text) so the log
+     analyser (item 5) can read it.
+   - Content: start information (version, OS, data folder, profile, policy fingerprint, locales,
+     server product); every SQL statement on source and target via the pgx tracer (start, duration,
+     rows, full error with SQLSTATE, detail, hint, position); the masking setup SQL in full once per
+     Build; every copy step (table, start, end, rows, rows/s, bytes, progress every 10 s); every
+     Build step (create table, primary key, each index, foreign key, check, view, comment, grant,
+     analyze, owner) with its duration; every selection round (driving, down, orphans, up, counts)
+     with rows and duration; Detect per table (time, columns, categories only); user actions
+     (connect, Save, Calculate, Build, Cancel, class changes).
+   - "Where the time went" at the end of every Calculate and Build: time and share per phase, the
+     20 slowest steps, and the total per kind of step (copy, index, foreign key, analyze, ...).
+   - Never in the file: data values, sampled values, passwords, the Build key (shown as ***),
+     query parameter values.
+   - Performance: lines go through a buffer and a separate writer goroutine (GUI and Build never
+     wait for the disk); nothing per row; practically free when off.
+
+
+  Design: **EXPLAIN only when useful** (found 2026-11-25 in Robert's detailed log;
+   designed 2026-11-25)
+   Before every selection statement the tool runs EXPLAIN (one round trip, ~6 ms on Robert's
+   network) and keeps the plan only when the step takes 5 s or more. nibsecl: calculate#1 had 180
+   EXPLAINs = 3.1 s of 9.1 s (34%), build#1 201 = 3.2 s of 23.3 s (14%); no step was slow, so
+   every plan was thrown away. Options: (a) EXPLAIN only for steps on tables above a size (e.g.
+   100,000 rows), (b) EXPLAIN afterwards, only for a slow step (the plan is then made after the
+   key tables changed and may differ from the one that ran), (c) a combination.
+   Chosen by Robert 2026-11-25: **(c)**. Design: EXPLAIN in advance only when the source table the
+   step reads has more than 100,000 rows (statistics); a step of 5 s or more without an advance
+   plan gets one afterwards, marked in the Log and the audit report as "plan made after the step
+   (the key tables had changed; it may differ from the plan that ran)".
+
+  Design: **One batch per Build step** (found 2026-11-25 in Robert's detailed log, to
+   design)
+   Every Build step runs as SAVEPOINT, statement, RELEASE: three round trips. nibsecl, phase
+   "keys, indexes, views": 7.2 s, of which the steps themselves 3.4 s; ~250 steps x 2 extra round
+   trips x ~6 ms = ~3 s of waiting (the savepoint lines are left out of the detailed log, so only
+   the phase total shows it). Idea: send "SAVEPOINT ptb_step; <statement>; RELEASE SAVEPOINT
+   ptb_step" in one call (simple protocol); on an error the transaction is aborted after the
+   savepoint, so ROLLBACK TO SAVEPOINT still works as now. Check: statements that cannot be in a
+   multi-statement string, the error position (relative to the whole string), the retry rounds.
+   Expected gain here ~3 s; more on a server further away.
+
+  Design: **Log analyser** (approved by Robert 2026-11-25)
+   Goal: make a large detailed log usable: where the time went, what failed, before/after.
+   - Line format of the detailed log: time, run (calculate#1, build#1), kind (sql, copy, index,
+     fk, analyze, selection round, detect, action, ...), object, duration, rows, text; readable
+     for a person, quick to read for the analyser (streamed, files of hundreds of MB).
+   - At close, when detailed logging was used: "Detailed logging was used in this session
+     (size, runs). The log file is deleted when pgTestBuilder closes." with [Close and delete]
+     [Keep the log file] [Log analyser].
+   - Button "Log analyser" in the Log tab at any time; it can also open another file (e.g. a log
+     kept from the command line).
+   - Window with tabs: Overview (session, runs with durations, errors and warnings); Where the
+     time went per run (phases with share, 20 slowest steps, totals per kind); Tables (per table
+     selection time, copy time, rows, rows/s, index time; sortable, filter); SQL (statements
+     grouped by type: count, total, average, max); Errors (every error and warning with its step);
+     Compare runs (two runs side by side per phase and per table, with the difference).
+   - "Save report": the analysis as .md and .pdf in logs/, in the style of the audit report; it
+     stays after the raw log is deleted.
+   - Command line: `pgTestBuilder analyse <logfile>` writes the same report.
+
+  Background of the two items above:
+  4. **Fewer ANALYZEs of small key tables** (found 2026-11-25 in Robert's log analysis, to design)
+     nibsecl, one Detect + Calculate + Build: 240 ANALYZE statements, 2.9 s = 15% of all SQL time.
+     42 are the target tables after the copy; ~200 are the temporary key tables of the selection,
+     ~100 per selection (Calculate and Build each run one). Per selection: two passes that analyze
+     every key table (after "driving + full" and before "up": 2 x 42 = 84, also empty and tiny
+     ones), plus a key table that at least doubled (only when it grew by 1,000 rows or more). The
+     copy itself does no extra ANALYZE: it joins each source table with its key table using the
+     last statistics (at most a factor 2 off). Idea: in the two passes skip key tables below a
+     size (e.g. 1,000 rows, and always the empty ones); check that the plans of the later steps
+     stay good (the detailed log and the analyser show it).
+
+  6. **Plan of the copy for large tables in the detailed log** (idea 2026-11-25, to test on a large
+     schema)
+     Question: would an extra ANALYZE of the key tables before the copy help? Probably not: every key
+     table is analyzed during the selection (last before "up", and again when it doubled), so its
+     estimate is at most a factor 2 off when the copy starts, and the copy (source table JOIN key
+     table) only switches between "look up each key via the primary key" and "read the whole table"
+     at a much larger error. Cost of an extra pass: ~42 round trips (~0.5 s on Robert's network).
+     It could matter on a very large source near that tipping point. To find out: with the
+     detailed log on, write the EXPLAIN of the copy statement for tables above 100,000 rows (one
+     extra round trip per large table) and compare rows/s per table in the analyser. Only when a
+     wrong plan shows up: ANALYZE those key tables before their copy.
+
+**Released: pgTestBuilder 1.2.1** (frozen 2026-11-23, `releases/pgTestBuilder/1.2.1/`, see
+`RELEASE-1.2.1.md`). Packages built by Robert 2026-11-23 and in the release folder, SHA256SUMS
+over all 5 files (checked); the Linux program says "pgTestBuilder 1.2.1" (checked in the sandbox).
+Known point: the fork warning is tested on the real version() text of Robert's EDB server, not
+yet in the app against an EDB server (no EDB server at hand). Changes after the freeze go into
+1.2.2 or 1.3.0. Contents of 1.2.1:
 - **Detect summary counts skipped tables** (built 2026-11-19, tested by Robert on nibsecm with the locked ptb_slow_test: "0 tables (0 columns) sampled, 1 skipped (error)"): when tables could
   not be sampled (error, timeout), the summary line says so: "0 tables (0 columns) sampled,
   1 skipped (error) in 1m0.167s; ...". Without failed tables the line is unchanged.
@@ -33,6 +363,15 @@ Status of 2026-11-19. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
   the real one of Robert's EDB server ("PostgreSQL 15.20 (EnterpriseDB Advanced Server 15.20.0)
   on x86_64-pc-linux-gnu, ...": product shown as such, warning given). To check by Robert: a
   connection to the EDB server with the new build.
+- **Startup lines in the Log** (built 2026-11-23, tested by Robert): the window's Log starts with
+  "pgTestBuilder <version> — small, safe test databases from production data", "Maintained with
+  love by Nibble IT | Postgres Professionals" and "The source is only read; every Build runs in
+  one transaction.", before the Data folder line.
+- **Easter egg** (built 2026-11-23, tested by Robert: works): type "nibble" in the filter of the Tables
+  tab. A window shows the byte 0100 1110 ('N' for Nibble) whose low nibble is eaten bit by bit,
+  credits, and numbers counted from the audit folder (Builds, first Build, rows copied, columns
+  masked, sensitive columns left unmasked). Only in the window; reads only the audit .json files;
+  closing it clears the filter. Not documented on purpose (only in this TODO).
 
 **Released: pgTestBuilder 1.1.0** (frozen 2026-11-18, `releases/pgTestBuilder/1.1.0/`, see `RELEASE-1.1.0.md`).
 Packages built 2026-11-18 and in `releases/pgTestBuilder/1.1.0/` with checksums (the Linux package has no macOS

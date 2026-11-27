@@ -66,6 +66,19 @@ type appUI struct {
 	logView   []string // the lines shown (after the filter)
 	logList   *widget.List
 	logFilter *widget.Entry
+
+	// detailed log (dlog.go): the file of this session (nil = not used yet)
+	dlogFile  *detailLog
+	dlogCheck *widget.Check
+	dlogLabel *widget.Label
+
+	// temporary source indexes (ui_srcidx.go): created in this session (dropped
+	// after the Build), left by a crash and kept (dropped with the button only),
+	// "Don't ask again in this session", and the button shown while any exist
+	srcIdx      []*SourceIndex
+	srcIdxKept  []*SourceIndex
+	srcIdxNoAsk bool
+	srcIdxBtn   *widget.Button
 }
 
 func newUI(a fyne.App, w fyne.Window) *appUI {
@@ -84,8 +97,12 @@ func newUI(a fyne.App, w fyne.Window) *appUI {
 	}
 }
 
-// logDataDir says at the start which data folder is used and why.
+// logDataDir says at the start which data folder is used and why, after three
+// fixed lines about the tool.
 func (u *appUI) logDataDir() {
+	u.log("pgTestBuilder " + version + " — small, safe test databases from production data")
+	u.log("Maintained with love by Nibble IT | Postgres Professionals")
+	u.log("The source is only read, unless you approve temporary indexes; every Build runs in one transaction.")
 	u.log("Data folder: " + u.data.Dir + " (" + u.data.Why + "); OS user " + osUser())
 	if u.data.Warning != "" {
 		u.log("Data folder warning: " + u.data.Warning)
@@ -161,6 +178,9 @@ func (u *appUI) build() fyne.CanvasObject {
 	u.progress = widget.NewProgressBar()
 	u.status = widget.NewLabel("Ready")
 	u.calcBtn = widget.NewButton("Calculate", u.onCalculate)
+	// shown only while temporary source indexes exist (ui_srcidx.go)
+	u.srcIdxBtn = widget.NewButton("Drop temporary indexes", u.onDropSourceIndexes)
+	u.srcIdxBtn.Hide()
 	u.structBtn = widget.NewButton("Structure SQL", u.onStructureSQL)
 	u.buildBtn = widget.NewButton("Build", u.onBuild)
 	u.buildBtn.Importance = widget.HighImportance
@@ -169,7 +189,9 @@ func (u *appUI) build() fyne.CanvasObject {
 	u.buildBtn.Disable()
 	bottom := container.NewVBox(
 		u.progress,
-		container.NewHBox(u.status, layout.NewSpacer(), u.calcBtn, u.structBtn, u.buildBtn),
+		// the detailed log switch next to the runs it applies to (the Log tab has
+		// its file, Open detailed log and the Log analyser)
+		container.NewHBox(u.status, layout.NewSpacer(), u.srcIdxBtn, u.dlogCheck, u.calcBtn, u.structBtn, u.buildBtn),
 	)
 
 	top := container.NewVBox(conns, profBar, widget.NewSeparator())
@@ -178,6 +200,7 @@ func (u *appUI) build() fyne.CanvasObject {
 
 // log is safe to call from any goroutine.
 func (u *appUI) log(msg string) {
+	dlog("log", "", -1, -1, msg)
 	line := time.Now().Format("15:04:05") + "  " + msg
 	fyne.Do(func() {
 		for _, l := range strings.Split(line, "\n") {
@@ -195,6 +218,12 @@ func (u *appUI) log(msg string) {
 
 func (u *appUI) setSource(c ConnSettings, info ServerInfo, cat *Catalog) {
 	changed := c.Host != u.src.Host || c.Port != u.src.Port || c.Database != u.src.Database || c.Schema != u.src.Schema
+	if changed {
+		// the temporary indexes belong to the previous source: drop them there
+		u.dropSourceIndexes(nil)
+		u.srcIdxNoAsk, u.srcIdxKept = false, nil // kept leftovers stay on the previous source
+		u.updateSrcIdxBtn()
+	}
 	u.src, u.srcInfo, u.cat = c, info, cat
 	u.srcLabel.SetText(fmt.Sprintf("%s  %s %s  (PostgreSQL %s, %d tables, %d foreign keys)",
 		c, schemaWord(c.Schema), c.Schema, info.Version, len(cat.Names), len(cat.FKs)))
@@ -212,6 +241,9 @@ func (u *appUI) setSource(c ConnSettings, info ServerInfo, cat *Catalog) {
 		u.log(fmt.Sprintf("Foreign keys between the selected schemas: %d (followed and recreated); to other schemas: %d (left out)", between, outside))
 	}
 
+	if changed {
+		u.checkLeftoverIndexes()
+	}
 	if changed || u.prof == nil {
 		u.tgtOK = false
 		u.orphans = map[string]OrphanResult{}
@@ -346,6 +378,10 @@ func (u *appUI) markDirty() {
 	}
 	if u.rels != nil {
 		u.rels.updateSugBtn() // and the suggestions that are shown
+		if u.rels.fkList != nil {
+			u.rels.fkList.Refresh() // "not followed (parent only)" follows the classes
+			u.rels.vList.Refresh()
+		}
 	}
 	if u.prof == nil || u.dirty {
 		return
@@ -466,19 +502,24 @@ func (u *appUI) resetToSuggestion() {
 
 // onClose asks what to do with unsaved profile changes.
 func (u *appUI) onClose() {
+	u.askDetailLog(u.closeAfterProfile)
+}
+
+// closeAfterProfile asks about unsaved profile changes and closes.
+func (u *appUI) closeAfterProfile() {
 	if !u.dirty || u.prof == nil {
-		u.w.Close()
+		u.quit()
 		return
 	}
 	var d dialog.Dialog
 	save := widget.NewButton("Save and quit", func() {
 		d.Hide()
 		if u.saveProfile() {
-			u.w.Close()
+			u.quit()
 		}
 	})
 	save.Importance = widget.HighImportance
-	discard := widget.NewButton("Quit without saving", func() { d.Hide(); u.w.Close() })
+	discard := widget.NewButton("Quit without saving", func() { d.Hide(); u.quit() })
 	cancel := widget.NewButton("Cancel", func() { d.Hide() })
 	d = dialog.NewCustomWithoutButtons("Unsaved changes",
 		container.NewVBox(
@@ -538,7 +579,13 @@ func (u *appUI) buildLogTab() fyne.CanvasObject {
 			}, u.w)
 	})
 	tools := container.NewBorder(nil, nil, nil, container.NewHBox(copyBtn, exportBtn, clearBtn), u.logFilter)
-	return container.NewBorder(tools, nil, nil, nil, u.logList)
+	u.dlogLabel = widget.NewLabel("Detailed log: off (switch it on with \"Detailed log to file\" next to Calculate)")
+	u.dlogLabel.Truncation = fyne.TextTruncateEllipsis
+	u.dlogCheck = widget.NewCheck("Detailed log to file", u.setDetailLog) // off at every start
+	openBtn := widget.NewButton("Open detailed log", u.openDetailLog)
+	analyseBtn := widget.NewButton("Log analyser", u.onLogAnalyser)
+	detail := container.NewBorder(nil, nil, container.NewHBox(openBtn, analyseBtn), nil, u.dlogLabel)
+	return container.NewBorder(container.NewVBox(tools, detail), nil, nil, nil, u.logList)
 }
 
 // logMatches reports whether a line passes the log filter (case-insensitive).

@@ -24,6 +24,7 @@
     {{schema}}               target schema           {{source_schema}}  source schema
     {{source}} / {{target}}  connections (user@host:port/db)
     {{source_server}}        the source server as it reports itself, e.g. PostgreSQL 18.6
+    {{source_indexes}}       temporary source indexes of this run ("none" or the list)
     {{build_time}}           2026-11-13 14:52:41 CET {{date}}           2026-11-13
     {{seed}}                 seed                    {{rows_copied}}    rows copied, e.g. 9,876,543
     {{policy}}               policy name             {{policy_fingerprint}}

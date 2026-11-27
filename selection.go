@@ -87,6 +87,19 @@ type Selector struct {
 // SlowAfter is the duration from which a selection statement is logged.
 var SlowAfter = 5 * time.Second
 
+// explainAbove: a selection step gets its plan in advance (EXPLAIN before it
+// runs, one extra round trip) only when it reads a source table with more rows
+// than this; a slow step on a smaller table gets its plan afterwards.
+const explainAbove = 100_000
+
+// keyAnalyzeMin: the passes that analyze every key table skip the ones with
+// fewer rows; a key table that grows is analyzed once it has doubled and has at
+// least this many rows more (see analyzeChanged).
+const keyAnalyzeMin = 1000
+
+// planAfterNote marks a plan made after its step (StepTime.Plan).
+const planAfterNote = "(plan made after the step: the key tables had changed, it may differ from the plan that ran)\n"
+
 // NewSelector prepares a selection. selSchema is where the key tables live.
 func NewSelector(c *Catalog, g *Graph, p *Profile, choices map[string]*TableChoice, seed uint64, selSchema string) (*Selector, error) {
 	x := &Selector{cat: c, choices: choices, Seed: seed, selSchema: selSchema, Tables: map[string]*selTable{}, progress: func(string) {}}
@@ -139,10 +152,11 @@ func NewSelector(c *Catalog, g *Graph, p *Profile, choices map[string]*TableChoi
 			continue
 		}
 		x.up = append(x.up, e)
-		// Down never adds rows to Full tables (all rows are there) or to driving tables
-		// (they keep their percentage; only parents that are needed are added).
+		// Down never adds rows to Full tables (all rows are there), to driving tables
+		// (they keep their percentage; only parents that are needed are added) or to
+		// parent-only tables (a one-way street: their rows only come as parents).
 		ct := x.Tables[e.Child]
-		if x.Tables[e.Parent].Class != ClassFull && ct.Class != ClassFull && ct.Class != ClassDriving {
+		if x.Tables[e.Parent].Class != ClassFull && ct.Class != ClassFull && ct.Class != ClassDriving && ct.Class != ClassParent {
 			x.down = append(x.down, e)
 		}
 		if e.Virtual && e.VFK.Orphans == OrphansLeaveOut {
@@ -458,9 +472,41 @@ type TableResult struct {
 	Child      int64
 	Parent     int64
 	Pruned     int64
+	// per relationship: rows added as children of a parent table ("down") and
+	// as parents for a child table ("up"); a row needed twice counts for the
+	// first step that added it
+	ChildrenOf map[string]int64
+	ParentsFor map[string]int64
 }
 
 func (r *TableResult) Selected() int64 { return r.Full + r.Driving + r.Child + r.Parent }
+
+// countsText: "orders 1,200 · addresses 284", largest first (at most 5).
+func countsText(m map[string]int64) string {
+	type kv struct {
+		k string
+		v int64
+	}
+	var l []kv
+	for k, v := range m {
+		l = append(l, kv{k, v})
+	}
+	sort.Slice(l, func(i, j int) bool {
+		if l[i].v != l[j].v {
+			return l[i].v > l[j].v
+		}
+		return l[i].k < l[j].k
+	})
+	var parts []string
+	for i, e := range l {
+		if i == 5 {
+			parts = append(parts, fmt.Sprintf("%d more", len(l)-5))
+			break
+		}
+		parts = append(parts, e.k+" "+fmtCount(e.v))
+	}
+	return strings.Join(parts, " · ")
+}
 
 type Notice struct {
 	Table string
@@ -518,6 +564,21 @@ type PhaseTime struct {
 	D    time.Duration `json:"duration_ns"`
 }
 
+// runPhases: the selection phases (as "selection: ...") followed by the Build
+// phases, for "Where the time went" in the detailed log.
+func runPhases(res *SelectionResult, rep *BuildReport) []PhaseTime {
+	var out []PhaseTime
+	if res != nil {
+		for _, p := range res.Phases {
+			out = append(out, PhaseTime{"selection: " + p.Name, p.D})
+		}
+	}
+	if rep != nil {
+		out = append(out, rep.Phases...)
+	}
+	return out
+}
+
 func PhasesText(ps []PhaseTime) string {
 	parts := make([]string, len(ps))
 	for i, p := range ps {
@@ -548,8 +609,31 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 		step = s
 		x.progress(s)
 	}
-	slow := func(t0 time.Time, rows int64, plan string) {
+	// big: the step reads a source table above explainAbove rows (statistics);
+	// only then the plan is asked for in advance (one round trip per step).
+	big := false
+	reads := func(tables ...string) {
+		big = false
+		for _, n := range tables {
+			if t := x.cat.Tables[n]; t != nil && t.Rows > explainAbove {
+				big = true
+			}
+		}
+	}
+	explainer, _ := db.(Explainer)
+	slow := func(t0 time.Time, rows int64, plan, sql string) {
 		d := time.Since(t0)
+		if d >= SlowAfter && plan == "" && sql != "" && explainer != nil && explainable(sql) {
+			// no plan in advance (small table): ask for it now
+			if p, err := explainer.Explain(ctx, sql); err == nil {
+				plan = planAfterNote + p
+			}
+		}
+		n := rows
+		if n <= 0 {
+			n = -1 // counting queries report no rows of their own
+		}
+		dlog("select", step, d, n, "selection step")
 		if d < SlowAfter {
 			plan = ""
 		}
@@ -558,13 +642,14 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 		}
 		if d >= SlowAfter && x.slowLog != nil {
 			msg := fmt.Sprintf("%s: %s (%s rows)", step, d.Round(100*time.Millisecond), fmtCount(rows))
-			if plan != "" {
+			if p, after := strings.CutPrefix(plan, planAfterNote); after {
+				msg += "\n    Plan (made after the step: the key tables had changed, it may differ from the plan that ran):\n" + indentLines(p, "      ")
+			} else if plan != "" {
 				msg += "\n    Plan (chosen before the step ran):\n" + indentLines(plan, "      ")
 			}
 			x.slowLog(msg)
 		}
 	}
-	explainer, _ := db.(Explainer)
 	exec := func(sql string) (int64, error) {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -572,7 +657,7 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 		// The plan is asked for first (it is chosen now, before this step changes
 		// the key tables) and only kept when the step turns out slow.
 		plan := ""
-		if explainer != nil && explainable(sql) {
+		if big && explainer != nil && explainable(sql) {
 			plan, _ = explainer.Explain(ctx, sql)
 		}
 		t0 := time.Now()
@@ -580,19 +665,20 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 		if err != nil {
 			return 0, fmt.Errorf("%w\nSQL: %s", err, sql)
 		}
-		slow(t0, n, plan)
+		slow(t0, n, plan, sql)
 		return n, nil
 	}
 	queryInts := func(sql string) ([]int64, error) {
 		t0 := time.Now()
 		v, err := db.QueryInts(ctx, sql)
-		slow(t0, 0, "")
+		slow(t0, 0, "", "")
 		return v, err
 	}
 	// rows: current size of each key table (for deciding when to ANALYZE).
 	rows, analyzed := map[string]int64{}, map[string]int64{}
 	phaseStart := time.Now()
 	phase := func(name string) {
+		dlog("phase", name, time.Since(phaseStart), -1, "selection phase done")
 		res.Phases = append(res.Phases, PhaseTime{name, time.Since(phaseStart)})
 		phaseStart = time.Now()
 	}
@@ -601,11 +687,13 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 	for _, n := range x.Order {
 		t := x.Tables[n]
 		tr := &TableResult{Name: n, Class: t.Class, Percent: t.Percent,
+			ChildrenOf: map[string]int64{}, ParentsFor: map[string]int64{},
 			SourceRows: x.cat.Tables[n].Rows}
 		res.Tables[n] = tr
 		switch t.Class {
 		case ClassFull:
 			say("Selecting all rows of " + n)
+			reads(n)
 			k, err := exec(x.FullSQL(t))
 			if err != nil {
 				return nil, err
@@ -620,6 +708,7 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 			tr.SourceRows, tr.Exact = v[0], true
 			want := int64(math.Ceil(float64(v[0]) * t.Percent / 100))
 			say(fmt.Sprintf("Selecting %s%% of %s (%s rows)", fmtPercent(t.Percent), n, fmtCount(want)))
+			reads(n)
 			k, err := exec(x.DrivingSQL(t, want))
 			if err != nil {
 				return nil, err
@@ -641,6 +730,11 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 	}
 	analyze := func() error {
 		for _, n := range x.Order {
+			if rows[n] < keyAnalyzeMin {
+				// small or empty: PostgreSQL's own estimate from the table's size
+				// is good enough, and an ANALYZE is a round trip (TODO item 4)
+				continue
+			}
 			if err := analyzeTable(n); err != nil {
 				return err
 			}
@@ -678,11 +772,13 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 				continue
 			}
 			say(fmt.Sprintf("Down, round %d: %s → %s", cur+1, e.Parent, e.Child))
+			reads(e.Child)
 			n, err := exec(x.DownSQL(e, cur, cur+1))
 			if err != nil {
 				return nil, err
 			}
 			if n > 0 {
+				res.Tables[e.Child].ChildrenOf[e.Parent] += n
 				next[e.Child] = true
 				rows[e.Child] += n
 				// statistics right away when it doubled: the next steps of this
@@ -704,6 +800,7 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 	// 3. leave out orphans of virtual FKs
 	for _, e := range x.prune {
 		say("Leaving out orphans of " + e.Name)
+		reads(e.Child, e.Parent)
 		n, err := exec(x.PruneSQL(e))
 		if err != nil {
 			return nil, err
@@ -735,11 +832,13 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 			if x.fastUp[e] != nil {
 				sql = x.UpFastSQL(e, cur, nextGen)
 			}
+			reads(e.Parent)
 			n, err := exec(sql)
 			if err != nil {
 				return nil, err
 			}
 			if n > 0 {
+				res.Tables[e.Parent].ParentsFor[e.Child] += n
 				next[e.Parent] = true
 				rows[e.Parent] += n
 				if err := analyzeChanged(map[string]bool{e.Parent: true}); err != nil {
@@ -788,6 +887,30 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 				fmtCount(v[0]), e.Parent, kind, e.Name)})
 		}
 	}
+	// (first, so the hint leads the notes of its table)
+	// A Follow table that passes rows down into a table that a driving table
+	// also reaches directly: the rows that come in through it are where the
+	// selection grows beyond the driving tables (e.g. orders to an address of
+	// another customer). Hint: "Parent only" for that table.
+	for _, c := range x.Order {
+		ct := res.Tables[c]
+		direct := false
+		for p := range ct.ChildrenOf {
+			if x.Tables[p] != nil && x.Tables[p].Class == ClassDriving {
+				direct = true
+			}
+		}
+		if !direct {
+			continue
+		}
+		for p, k := range ct.ChildrenOf {
+			if pt := x.Tables[p]; pt != nil && pt.Class == ClassFollow && p != c {
+				res.Notices = append(res.Notices, Notice{p, fmt.Sprintf(
+					"%s rows of %s came in through %s, not through a driving table: consider \"Parent only\" for %s",
+					fmtCount(k), c, p, p)})
+			}
+		}
+	}
 	for _, n := range x.Order {
 		tr := res.Tables[n]
 		if tr.Selected() == 0 && tr.SourceRows != 0 {
@@ -796,9 +919,24 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 		if tr.Pruned > 0 {
 			res.Notices = append(res.Notices, Notice{n, fmtCount(tr.Pruned) + " orphan rows left out (virtual foreign key)"})
 		}
+		if tr.Class == ClassParent && tr.Selected() > 0 {
+			res.Notices = append(res.Notices, Notice{n, fmt.Sprintf("parent only, %s rows as parents of selected rows; children not followed",
+				fmtCount(tr.Selected()))})
+		}
 		if tr.Class == ClassDriving && tr.Child+tr.Parent > 0 {
-			res.Notices = append(res.Notices, Notice{n, fmt.Sprintf("%s%% chosen + %s rows needed by other selected rows",
-				fmtPercent(tr.Percent), fmtCount(tr.Child+tr.Parent))})
+			msg := fmt.Sprintf("%s%% chosen + %s rows needed by other selected rows", fmtPercent(tr.Percent), fmtCount(tr.Child+tr.Parent))
+			if by := countsText(tr.ParentsFor); by != "" {
+				msg += ": " + by
+			}
+			res.Notices = append(res.Notices, Notice{n, msg})
+		} else {
+			// where the rows came from, when more than one relationship brought them
+			if len(tr.ChildrenOf) > 1 {
+				res.Notices = append(res.Notices, Notice{n, "children of: " + countsText(tr.ChildrenOf)})
+			}
+			if len(tr.ParentsFor) > 1 {
+				res.Notices = append(res.Notices, Notice{n, "parents for: " + countsText(tr.ParentsFor)})
+			}
 		}
 	}
 	sort.SliceStable(res.Notices, func(i, j int) bool { return res.Notices[i].Table < res.Notices[j].Table })

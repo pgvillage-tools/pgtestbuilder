@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "source": {
+    "host": "192.168.178.140",
+    "port": "5432",
+    "database": "nibble",
+    "user": "postgres",
+    "sslmode": "prefer",
+    "schema": "nibmini_lrg"
+  },
+  "target": {
+    "host": "",
+    "port": "",
+    "database": "",
+    "user": "",
+    "sslmode": "",
+    "schema": ""
+  },
+  "tables": {
+    "addresses": {
+      "class": "parent"
+    },
+    "customers": {
+      "class": "driving",
+      "percent": 10
+    },
+    "departments": {
+      "class": "full"
+    },
+    "employees": {
+      "class": "follow"
+    },
+    "invoices": {
+      "class": "follow"
+    },
+    "order_lines": {
+      "class": "follow"
+    },
+    "orders": {
+      "class": "parent"
+    },
+    "products": {
+      "class": "follow"
+    },
+    "shipments": {
+      "class": "follow"
+    },
+    "suppliers": {
+      "class": "follow"
+    },
+    "warehouses": {
+      "class": "follow"
+    }
+  },
+  "virtual_fks": [],
+  "do_not_follow": [],
+  "rejected_suggestions": [],
+  "column_rules": {
+    "addresses.city": {
+      "method": "fake_city"
+    },
+    "addresses.house_number": {
+      "method": "fake_house_number"
+    },
+    "addresses.postcode": {
+      "method": "fake_postcode"
+    },
+    "addresses.street": {
+      "method": "fake_street"
+    },
+    "customers.name": {
+      "method": "fake_full_name"
+    },
+    "departments.city": {
+      "method": "fake_city"
+    },
+    "employees.email": {
+      "method": "fake_email"
+    },
+    "employees.first_name": {
+      "method": "fake_first_name"
+    },
+    "employees.last_name": {
+      "method": "fake_last_name"
+    },
+    "suppliers.name": {
+      "method": "fake_company"
+    }
+  },
+  "policy_fingerprint": "6bf6d230a861",
+  "policy_suggestions": {
+    "addresses.city": "city:fake_city",
+    "addresses.house_number": "house_number:fake_house_number",
+    "addresses.postcode": "postcode:fake_postcode",
+    "addresses.street": "street:fake_street",
+    "customers.name": "full_name:fake_full_name",
+    "departments.city": "city:fake_city",
+    "employees.email": "email:fake_email",
+    "employees.first_name": "first_name:fake_first_name",
+    "employees.last_name": "last_name:fake_last_name",
+    "suppliers.name": "company_name:fake_company"
+  }
+}

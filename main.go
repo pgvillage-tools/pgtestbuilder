@@ -17,6 +17,7 @@ func main() {
 	w := a.NewWindow("pgTestBuilder " + version)
 	u := newUI(a, w)
 	w.SetContent(u.build())
+	w.SetMainMenu(u.mainMenu()) // Help → About (ui_about.go)
 	u.logDataDir()
 	w.Resize(fyne.NewSize(1250, 780))
 	w.SetCloseIntercept(u.onClose)

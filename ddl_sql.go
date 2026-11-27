@@ -182,6 +182,7 @@ WHERE n.nspname = $S AND c.relkind IN ('r', 'p', 'm')
   AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u', 'x'))
   AND NOT EXISTS (SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid = i.indexrelid)
   AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass AND xd.objid = c.oid AND xd.deptype = 'e')
+  AND ic.relname NOT LIKE 'nibptb\_%' -- temporary source indexes of pgTestBuilder (srcidx.go): never copied
 ORDER BY c.relname, ic.relname`,
 
 	Views: `

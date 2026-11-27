@@ -39,7 +39,7 @@ func isCommandLine(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "run", "help", "-h", "-help", "--help", "version", "--version":
+	case "run", "analyse", "analyze", "help", "-h", "-help", "--help", "version", "--version":
 		return true
 	}
 	return false
@@ -54,6 +54,8 @@ func runCommandLine(args []string) int {
 		return exitOK
 	case "run":
 		return runProfile(args[1:])
+	case "analyse", "analyze":
+		return runAnalyse(args[1:])
 	}
 	fmt.Print(cliUsage)
 	return exitOK
@@ -64,12 +66,21 @@ const cliUsage = `pgTestBuilder - subset copies of PostgreSQL schemas, with mask
 Without arguments the program opens its window. On the command line it runs a
 profile that was made and saved in the window:
 
-  pgTestBuilder run --profile <profile.json> --target <schema[,schema...]>
+  pgTestBuilder run --profile <profile.json> --target <schema[,schema...]> [--log detailed]
+                    [--source-indexes create]
 
   --profile  the profile file (profiles/<host>_<port>_<database>_<schema>.json)
   --target   the target schema(s) of the profile, as a check: all of them,
              separated by commas, in any order; the run only starts when they
              are exactly the target schemas saved in the profile
+  --log      detailed: also write a detailed log (every SQL statement and
+             step with its duration, "Where the time went" at the end) next
+             to the run log, as <...>_run_detailed.log; it is kept
+  --source-indexes
+             advice (default): indexes on the source that would speed up the
+             selection are only listed in the log, with their SQL; create:
+             they are created (CREATE INDEX CONCURRENTLY, only on tables the
+             login owns) and dropped again at the end of the run
 
 Passwords come from the PostgreSQL password file: PGPASSFILE, else ~/.pgpass
 (Mac, Linux; chmod 600) or %APPDATA%\postgresql\pgpass.conf (Windows), one line
@@ -85,8 +96,101 @@ Exit codes:
   3  the masking policy changed since the profile was saved; nothing was written
   4  arguments, profile, password file, connection or target check; nothing was written
 
+  pgTestBuilder analyse <detailed log file>
+             writes the log analysis (where the time went per run, per table,
+             per kind of SQL statement, errors, the last two runs compared) as
+             <log name>_analysis.md and .pdf next to the log file
+
   pgTestBuilder version   shows the version
 `
+
+// cliSourceIndexes: the temporary source indexes of a run. With create they are
+// made now; drop (always safe to call) removes them again at the end.
+func cliSourceIndexes(ctx context.Context, log *cliLog, src ConnSettings, cat *Catalog, x *Selector, create bool) ([]*SourceIndex, func()) {
+	none := func() {}
+	rep, err := runBackend.srcIndexes(ctx, src, cat, x)
+	if err != nil {
+		log.say("Temporary source indexes: the check failed (%v); running without", err)
+		return nil, none
+	}
+	exists := map[string]bool{}
+	if len(rep.Leftovers) > 0 {
+		for _, s := range rep.Leftovers {
+			exists[s.Schema+"."+s.Name] = true
+		}
+		log.say("Temporary source indexes on the source that this run did not create (a run that did not finish, or one still going): "+
+			"left in place; to drop them:\n%s", dropList(rep.Leftovers))
+	}
+	var todo, advice []*SourceIndex
+	for _, p := range rep.Proposals {
+		switch {
+		case exists[p.Schema+"."+p.Name]:
+		case create && p.CanMake && !rep.Standby:
+			todo = append(todo, p)
+		default:
+			advice = append(advice, p)
+		}
+	}
+	if len(advice) > 0 {
+		why := "create them with --source-indexes create, or yourself"
+		switch {
+		case rep.Standby:
+			why = "the source is a standby: create them on the primary"
+		case create:
+			why = "the login is not the owner of these tables"
+		}
+		log.say("Index advice: %d temporary index(es) would speed up the selection (%s):\n%s", len(advice), why, SourceIndexSQL(advice))
+	}
+	if len(todo) == 0 {
+		return nil, none
+	}
+	t0 := time.Now()
+	created, err := CreateSourceIndexes(ctx, src, todo, func(i int, s *SourceIndex) {
+		log.say("Creating temporary source index %d/%d: %s on %s (%s rows)", i+1, len(todo), s.Name, s.Label(), fmtCount(s.Rows))
+	})
+	if err != nil {
+		log.say("Temporary source indexes: %v; the run goes on with the ones created so far", err)
+	}
+	if len(created) == 0 {
+		return nil, none
+	}
+	log.say("Source changed temporarily: %d index(es) created in %s; they are dropped at the end of the run",
+		len(created), time.Since(t0).Round(100*time.Millisecond))
+	return created, func() {
+		t1 := time.Now()
+		if err := DropSourceIndexes(src, created); err != nil {
+			log.say("Temporary source indexes: dropping failed (%v); drop them yourself:\n%s", err, dropList(created))
+			return
+		}
+		log.say("Source restored: %d temporary index(es) dropped in %s", len(created), time.Since(t1).Round(100*time.Millisecond))
+	}
+}
+
+// runAnalyse: pgTestBuilder analyse <logfile>.
+func runAnalyse(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprint(os.Stderr, "usage: pgTestBuilder analyse <detailed log file>\n")
+		return exitSetupFail
+	}
+	path, _ := filepath.Abs(args[0])
+	a, err := AnalyseLogFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
+		return exitSetupFail
+	}
+	dataShared = isSharedDataDir(path)
+	if dataShared {
+		setSharedUmask()
+	}
+	fmt.Print(a.OverviewText())
+	pdf, err := a.WriteReport(filepath.Dir(path))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the report could not be written: %v\n", err)
+		return exitFailed
+	}
+	fmt.Printf("\nReport: %s (also as .md)\n", pdf)
+	return exitOK
+}
 
 // cliLog writes timestamped lines to the console and the log file.
 type cliLog struct {
@@ -94,7 +198,9 @@ type cliLog struct {
 }
 
 func (l *cliLog) say(format string, args ...any) {
-	line := time.Now().Format("15:04:05") + "  " + fmt.Sprintf(format, args...) + "\n"
+	msg := fmt.Sprintf(format, args...)
+	dlog("log", "", -1, -1, msg)
+	line := time.Now().Format("15:04:05") + "  " + msg + "\n"
 	for _, w := range l.w {
 		io.WriteString(w, line)
 	}
@@ -104,6 +210,8 @@ func runProfile(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	profPath := fs.String("profile", "", "profile file")
 	target := fs.String("target", "", "target schema(s), as a check")
+	logLevel := fs.String("log", "normal", "normal or detailed")
+	srcIdxMode := fs.String("source-indexes", "advice", "advice or create")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return exitSetupFail
@@ -114,8 +222,16 @@ func runProfile(args []string) int {
 		log.say("Exit code %d: %s", code, exitText(code))
 		return code
 	}
+	if *srcIdxMode != "advice" && *srcIdxMode != "create" {
+		fmt.Fprintf(os.Stderr, "--source-indexes %s: use advice or create\n", *srcIdxMode)
+		return exitSetupFail
+	}
+	if *logLevel != "normal" && *logLevel != "detailed" {
+		fmt.Fprintf(os.Stderr, "--log %s: use normal or detailed\n", *logLevel)
+		return exitSetupFail
+	}
 	if *profPath == "" || *target == "" || fs.NArg() > 0 {
-		fmt.Fprint(os.Stderr, "usage: pgTestBuilder run --profile <profile.json> --target <schema[,schema...]>\n(pgTestBuilder help for more)\n")
+		fmt.Fprint(os.Stderr, "usage: pgTestBuilder run --profile <profile.json> --target <schema[,schema...]> [--log detailed] [--source-indexes create]\n(pgTestBuilder help for more)\n")
 		return exitSetupFail
 	}
 
@@ -148,8 +264,21 @@ func runProfile(args []string) int {
 			log.w = append(log.w, f)
 			defer func() { fmt.Fprintf(os.Stdout, "Log: %s\n", f.Name()) }()
 		}
+		if *logLevel == "detailed" {
+			dpath := filepath.Join(auditDir, strings.TrimSuffix(name, ".log")+"_detailed.log")
+			if dl, err := openDetailLog(dpath); err == nil {
+				dlogCur.Store(dl)
+				defer dl.Close() // kept: nobody sees a scheduled run before it ends
+				defer func() { fmt.Fprintf(os.Stdout, "Detailed log: %s\n", dpath) }()
+			} else {
+				fmt.Fprintf(os.Stderr, "the detailed log could not be started: %v\n", err)
+			}
+		}
 	}
 	log.say("pgTestBuilder %s: run %s (OS user %s)", version, path, osUser())
+	if dlogActive() {
+		dlogStartInfo("command line: run --profile "+path+" --target "+*target, "data folder: "+base)
+	}
 
 	if !src.IsSet() {
 		return fail(exitSetupFail, "the profile has no source connection")
@@ -291,10 +420,26 @@ func runProfile(args []string) int {
 	if masker.Active() {
 		tr = masker
 	}
+	// temporary source indexes: advice in the log, or created and dropped again
+	var srcIdxCreated []*SourceIndex
+	if runBackend.srcIndexes != nil {
+		created, drop := cliSourceIndexes(ctx, log, src, cat, x, *srcIdxMode == "create")
+		srcIdxCreated = created
+		defer drop()
+	}
 	owner := src.User
 	log.say("=== Building %s → %s %s %s (owner %s, seed %d) ===", src.Schema, tgt, schemaWord(tgt.Schema), tgt.Schema, owner, seed)
 	start := time.Now()
+	dlogBeginRun("build")
 	plan, rep, res, err := runBackend.build(ctx, src, tgt, srcInfo.VersionNum, owner, ignoredList, x, tr)
+	{
+		outcome := "done"
+		if err != nil {
+			outcome = "failed"
+			dlog("error", "", -1, -1, "Build failed: "+err.Error())
+		}
+		dlogEndRun(outcome, time.Since(start), runPhases(res, rep))
+	}
 	if rep != nil {
 		for _, w := range rep.Warnings {
 			log.say("Build warning: %s", w)
@@ -320,6 +465,7 @@ func runProfile(args []string) int {
 	audit := NewMaskAudit(masker, src, tgt, res.Seed, pol, locale, res, AuditContext{
 		Tables: cat.Names, Choices: choices, VirtualFKs: prof.VirtualFKs, DetectedAt: prof.DetectedAt,
 		PolicyStatus: "the rules were saved with this policy", Total: took, Report: rep, SourceServer: srcInfo.Product,
+		SourceIndexes: SourceIndexAudit(srcIdxCreated),
 	})
 	if p, err := audit.Write(auditDir); err != nil {
 		log.say("Masking audit report could not be written: %v", err)
@@ -345,6 +491,8 @@ type cliBackend struct {
 		x *Selector, tr Transformer) (*StructurePlan, *BuildReport, *SelectionResult, error)
 	// selSchema holds the selection tables (pg_temp: the source session's own)
 	selSchema string
+	// srcIndexes finds the temporary source indexes that would help (nil: none)
+	srcIndexes func(ctx context.Context, src ConnSettings, cat *Catalog, x *Selector) (*SourceIndexReport, error)
 }
 
 func exitText(code int) string {

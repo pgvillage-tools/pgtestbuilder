@@ -3,10 +3,20 @@
 Desktop tool (Go + Fyne) that copies a **referentially sane subset** of a PostgreSQL schema
 into a new schema, for building test databases. See `DESIGN.md` for the full design.
 
-## Status: version 1.2.0 (2026-11-19)
+## Status: version 1.4.0 (2026-11-25)
 
 All 6 stages of the design are built, plus masking, the audit report, the command line, packages
-and locale files. New in 1.2.0 (details in `releases/pgTestBuilder/1.2.0/RELEASE-1.2.0.md`): one shared data
+and locale files. New in 1.4.0 (details in `releases/pgTestBuilder/1.4.0/RELEASE-1.4.0.md`):
+temporary source indexes (proposed before Calculate and Build, created only with your approval,
+dropped afterwards) and an About window (Help → About pgTestBuilder).
+New in 1.3.0 (`releases/pgTestBuilder/1.3.0/RELEASE-1.3.0.md`): the
+detailed log (every SQL statement and step with its duration, "Where the time went") and the log
+analyser, and a faster selection and Build (Calculate 9.1 s -> 5.5 s, Build 23.3 s -> 14.2 s on a
+42-table test schema): EXPLAIN only for large tables, one call per Build step, fewer ANALYZEs.
+New in 1.2.1 (`releases/pgTestBuilder/1.2.1/RELEASE-1.2.1.md`): the
+server product in the checks and the audit report with a warning for PostgreSQL forks (e.g. EDB),
+skipped tables counted in the *Detect* summary, and three startup lines in the Log.
+New in 1.2.0 (`releases/pgTestBuilder/1.2.0/RELEASE-1.2.0.md`): one shared data
 folder per computer for every user, PostgreSQL 15 and newer, setting the class of many tables at
 once with a name pattern, a faster and more robust *Detect* on large schemas, schemas without
 tables hidden in the schema list, relationship suggestions for ignored tables left out, and the
@@ -193,6 +203,50 @@ Working now:
   into the audit report (collapsible in the `.md`).
 - **Log tab**: filter (e.g. `Slow`), *Copy* (the shown lines to the clipboard) and
   *Export log...* (the shown lines to a text file).
+- **Detailed log** (1.3.0): tick *Detailed log to file* next to *Calculate* (off at every start) to
+  write everything the tool does to `logs/pgTestBuilder_<date>_<time>_<OS user>.log` in the data
+  folder: every SQL statement on source and target with its duration and rows (errors with
+  SQLSTATE, detail, hint and position), every Build step (table, key, index, foreign key, view,
+  ANALYZE, owner), every copy (rows, rows/s, bytes, progress every 10 seconds), every selection
+  step, Detect per table, the Log lines and actions such as class changes. At the end of every
+  Calculate, Build and Detect: "Where the time went" (phases with their share, the 20 slowest
+  steps, the time per kind of step). *Open detailed log* in the Log tab opens the file (or the `logs` folder).
+  Never in it: data values, sampled values, passwords, the Build key, query parameter values.
+  Lines are tab-separated (time, run, kind, object, duration, rows, text). The file is deleted
+  when pgTestBuilder closes, unless you choose *Keep the log file* in the question at closing;
+  after a crash it stays.
+- **Temporary source indexes** (1.4.0): before *Calculate* and *Build* pgTestBuilder checks
+  whether indexes on the source would speed up its own selection: the steps that look up child
+  rows by their foreign key, on child tables above 10,000 rows without an index that starts with
+  those columns. Only those are proposed (nothing for the application itself). A window lists
+  them, missing and already there, with the number of rows and the relationships; a tick means
+  "there for this run". The buttons continue the Calculate or Build you clicked: *Calculate: create
+  1, drop 1* (or *Build ...*) creates the ticked missing ones with `CREATE INDEX CONCURRENTLY` (no
+  write locks), named `nibptb_<table>_<columns>`, and drops unticked ones of pgTestBuilder;
+  *Calculate without indexes* runs without them (the SQL goes to the Log); *Copy SQL* gives the
+  statements; *Cancel* stops, nothing starts. The question comes every time a helpful index is
+  missing (when all are there, for example the Build after the Calculate that created them, it
+  does not), so runs with and without can be compared, unless *Don't ask again in this session*
+  is ticked. While temporary
+  indexes exist, *Drop temporary indexes (N)* in the bottom bar drops them at once.
+  Whether the source may be changed is the DBA's decision: a login that does not own the table,
+  or a standby, only gets the advice. The indexes stay until the Build is done (also failed or
+  cancelled), another source is chosen or pgTestBuilder closes, and are then dropped with
+  `DROP INDEX CONCURRENTLY`; indexes left by a crash are found on the next connection. They are
+  never copied to the target, and the audit report lists them (*Temporary source indexes*).
+  They help most with **small selections on large tables**: when a step looks up the children of
+  many selected rows (e.g. 2 million contacts at 10% driving), PostgreSQL reads the whole table
+  anyway and the index is not used (measured on a 10-million-row schema, 2026-11-25). To compare
+  runs with and without indexes, fill in a fixed **Seed**: otherwise each run selects other rows.
+- **About** (1.4.0): *Help → About pgTestBuilder* shows the version, the Nibbler (the animation of
+  QNibbler) and where the data folder, policy, locales, audit reports and logs are.
+- **Log analyser** (1.3.0): the button *Log analyser* in the Log tab (and in the question at
+  closing) reads this session's detailed log, or a log file you choose, and shows: Overview
+  (session, runs, errors), Where the time went per run (phases with share, the time outside the
+  phases, the 20 slowest steps, time per kind of step), Tables (selection, copy, rows/s, keys,
+  ANALYZE per table; sort and filter), SQL (statements per kind: count, total, average, max),
+  Errors, and Compare runs (two runs side by side per phase, kind and table). *Save report*
+  writes `<log>_analysis.md` and `.pdf` into `logs/`; they stay when the log itself is deleted.
 - **Profiles**: one JSON file per source database and schema, loaded automatically, saved with
   *Save*. Passwords are never saved. Asks before quitting with unsaved changes.
 
@@ -333,6 +387,12 @@ pgTestBuilder run --profile /var/lib/pgTestBuilder/profiles/10.0.0.3_5432_nibble
 
 - `--profile`: the profile file. Its folder sits next to `policies/` and `audit/`: the policy is
   read from there, and the audit report and a log of the run (`..._run.log`) are written there.
+- `--log detailed` (1.3.0): also writes the detailed log (see the Log tab) next to the run log, as
+  `..._run_detailed.log`; it is kept. `pgTestBuilder analyse <log file>` writes its analysis
+  (`<log>_analysis.md` and `.pdf`) next to it.
+- `--source-indexes create` (1.4.0): creates the temporary source indexes that would speed up the
+  selection (only on tables the login owns) and drops them at the end of the run; without it
+  (`advice`) they are only listed in the run log, with their SQL.
 - `--target`: required, as a check. It must be exactly the target schema(s) saved in the profile
   (all of them, separated by commas, in any order); otherwise nothing is done.
 - The profile must have a target (check it with *Target...* in the window and save the profile).
@@ -452,6 +512,8 @@ Under the Task Scheduler there is no console, so check the log file and the exit
 | `classify.go`  | Suggested classification and reasons                            |
 | `profile.go`   | Load / save profiles                                            |
 | `datadir.go`   | The data folder (shared per computer, start folder, home folder), file rights, OS user |
+| `dlog.go`, `ui_dlog.go` | Detailed log: file writer, SQL tracer, "Where the time went"; checkbox, button and question at closing |
+| `logan.go`, `ui_logan.go` | Log analyser: reading a detailed log, the views, the report; its window |
 
 ## Data folder (1.2.0)
 

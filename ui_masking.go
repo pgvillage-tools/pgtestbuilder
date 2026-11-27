@@ -506,6 +506,7 @@ func (u *appUI) onDetect() {
 		}
 	}
 	u.mask.detectBtn.Disable()
+	dlogBeginRun("detect")
 	u.log(fmt.Sprintf("Content detection: sampling up to %s rows per table (read-only) ...", fmtCount(int64(limit))))
 	start := time.Now()
 	go func() {
@@ -514,7 +515,14 @@ func (u *appUI) onDetect() {
 		samples, rep, err := SampleColumns(ctx, src, cat, limit, func(t string) bool { return ignored[t] }, func(s string) {
 			fyne.Do(func() { u.status.SetText(s) })
 		})
+		outcome := "done"
+		if err != nil {
+			outcome = "failed"
+			dlog("error", "", -1, -1, "Detect failed: "+err.Error())
+		}
+		total := time.Since(start)
 		fyne.Do(func() {
+			defer dlogEndRun(outcome, total, nil)
 			u.mask.detectBtn.Enable()
 			u.status.SetText("Ready")
 			if err != nil {

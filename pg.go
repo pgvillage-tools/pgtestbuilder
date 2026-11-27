@@ -8,6 +8,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +19,20 @@ import (
 const minServerVersion = 150000
 
 func connect(ctx context.Context, c ConnSettings) (*pgx.Conn, error) {
-	return pgx.Connect(ctx, c.URL())
+	cfg, err := pgx.ParseConfig(c.URL())
+	if err != nil {
+		return nil, err
+	}
+	// every statement of the connection goes to the detailed log when it is on
+	cfg.Tracer = pgTracer{conn: c.String()}
+	t0 := time.Now()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		dlog("connect", c.String(), time.Since(t0), -1, "failed: "+err.Error())
+		return nil, err
+	}
+	dlog("connect", c.String(), time.Since(t0), -1, "connected (sslmode "+c.SSLMode+")")
+	return conn, nil
 }
 
 func serverInfo(ctx context.Context, conn *pgx.Conn) (ServerInfo, error) {
@@ -740,6 +754,111 @@ func RunSelection(ctx context.Context, src ConnSettings, x *Selector) (*Selectio
 // COPY ... TO STDOUT on the source, through a pipe, COPY ... FROM STDIN on the
 // target (text format, so types are converted by name, not by OID).
 func (s *SourceSession) CopyTable(ctx context.Context, tgtTx pgx.Tx, tgtTable, table string, tr Transformer) (int64, error) {
+	if !dlogActive() {
+		return s.copyTable(ctx, tgtTx, tgtTable, table, tr, nil)
+	}
+	// detailed log: start, progress every 10 seconds, end with rows/s and bytes
+	var bytesSent atomic.Int64
+	t0 := time.Now()
+	masked := ""
+	if n := maskedColumnCount(tr, table); n > 0 {
+		masked = fmt.Sprintf(", %d masked column(s)", n)
+	}
+	dlogf("progress", table, "copy started%s", masked)
+	s.logCopyPlan(ctx, table, tr)
+	stop := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(10 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				b := bytesSent.Load()
+				dlog("progress", table, time.Since(t0), -1, fmt.Sprintf("copying: %s sent (%s/s)",
+					fmtBytes(b), fmtBytes(int64(float64(b)/time.Since(t0).Seconds()))))
+			}
+		}
+	}()
+	n, err := s.copyTable(ctx, tgtTx, tgtTable, table, tr, &bytesSent)
+	close(stop)
+	d := time.Since(t0)
+	if err != nil {
+		dlog("copy", table, d, -1, "failed: "+err.Error())
+		return n, err
+	}
+	rate := ""
+	if d > 0 {
+		rate = fmt.Sprintf("%s rows/s, ", fmtCount(int64(float64(n)/d.Seconds())))
+	}
+	dlog("copy", table, d, n, fmt.Sprintf("%s%s sent%s", rate, fmtBytes(bytesSent.Load()), masked))
+	return n, nil
+}
+
+// logCopyPlan writes the plan of the copy statement of a large table to the
+// detailed log (to see whether PostgreSQL reads the whole table or looks up the
+// selected keys). In a savepoint: an error must not end the snapshot.
+func (s *SourceSession) logCopyPlan(ctx context.Context, table string, tr Transformer) {
+	t := s.X.cat.Tables[table]
+	if t == nil || t.Rows <= explainAbove {
+		return
+	}
+	t0 := time.Now()
+	if _, err := s.tx.Exec(ctx, "SAVEPOINT ptb_plan"); err != nil {
+		return
+	}
+	plan, err := pgRunner{s.tx}.Explain(ctx, s.X.CopySelectSQL(table, tr))
+	if err != nil {
+		s.tx.Exec(ctx, "ROLLBACK TO SAVEPOINT ptb_plan")
+		dlogf("plan", table, "EXPLAIN of the copy failed: %v", err)
+		return
+	}
+	s.tx.Exec(ctx, "RELEASE SAVEPOINT ptb_plan")
+	dlog("plan", table, time.Since(t0), -1, fmt.Sprintf("plan of the copy (%s source rows, statistics), chosen before it ran:\n%s",
+		fmtCount(t.Rows), plan))
+}
+
+// maskedColumnCount: the masked columns of a table (for the detailed log).
+func maskedColumnCount(tr Transformer, table string) int {
+	m, ok := tr.(*Masker)
+	if !ok || m == nil {
+		return 0
+	}
+	n := 0
+	for _, c := range m.Columns {
+		if c.Table == table && c.Status == MaskMasked {
+			n++
+		}
+	}
+	return n
+}
+
+// countingReader counts the bytes that pass (the COPY data sent to the target).
+type countingReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c countingReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n.Add(int64(k))
+	return k, err
+}
+
+func fmtBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f kB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+func (s *SourceSession) copyTable(ctx context.Context, tgtTx pgx.Tx, tgtTable, table string, tr Transformer, counted *atomic.Int64) (int64, error) {
 	pr, pw := io.Pipe()
 	var w io.Writer = pw
 	var lf *lineFilter
@@ -756,7 +875,11 @@ func (s *SourceSession) CopyTable(ctx context.Context, tgtTx pgx.Tx, tgtTable, t
 		pw.CloseWithError(err) // nil: the target sees the end of the data
 		srcErr <- err
 	}()
-	tag, err := tgtTx.Conn().PgConn().CopyFrom(ctx, pr, CopyInSQL(tgtTable, s.X.CopyColumns(table)))
+	var in io.Reader = pr
+	if counted != nil {
+		in = countingReader{pr, counted}
+	}
+	tag, err := tgtTx.Conn().PgConn().CopyFrom(ctx, in, CopyInSQL(tgtTable, s.X.CopyColumns(table)))
 	if err != nil {
 		pr.CloseWithError(err) // stops the source side
 		<-srcErr
@@ -996,17 +1119,22 @@ func SampleColumns(ctx context.Context, src ConnSettings, cat *Catalog, limit in
 			continue
 		}
 		progress(fmt.Sprintf("Sampling %d/%d: %s", i+1, len(cat.Names), tn))
+		t0 := time.Now()
 		got, err := sampleTable(ctx, tx, SampleSQL(cat, t, cols, limit), tn, cols)
 		if err != nil {
+			dlog("detect", tn, time.Since(t0), -1, fmt.Sprintf("%d column(s), skipped: %v", len(cols), err))
 			if ctx.Err() != nil {
 				return nil, rep, ctx.Err()
 			}
 			rep.Failed[tn] = err.Error()
 			continue
 		}
+		n := 0
 		for id, vals := range got {
 			out[id] = vals
+			n = max(n, len(vals))
 		}
+		dlog("detect", tn, time.Since(t0), int64(n), fmt.Sprintf("%d column(s) sampled", len(cols)))
 		rep.Sampled++
 	}
 	return out, rep, nil

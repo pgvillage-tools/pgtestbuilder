@@ -111,6 +111,7 @@ func (u *appUI) showScript(plan *StructurePlan) {
 
 func (u *appUI) onBuild() {
 	if u.buildCancel != nil {
+		dlogf("action", "", "Build: Cancel clicked")
 		u.buildCancel()
 		return
 	}
@@ -197,6 +198,11 @@ func (u *appUI) runBuild() {
 		dialog.ShowError(err, u.w)
 		return
 	}
+	// temporary source indexes first, when they would help (ui_srcidx.go)
+	u.withSourceIndexes(x, "Build", func() { u.runBuildWith(x, seed) })
+}
+
+func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 	masker, err := u.newMasker()
 	if err != nil {
 		dialog.ShowError(fmt.Errorf("masking: %w", err), u.w)
@@ -209,11 +215,13 @@ func (u *appUI) runBuild() {
 	pol, locale := u.policy, u.maskLocale()
 	src, version, tgt, owner, ignored := u.src, u.srcInfo.VersionNum, u.tgt, u.src.User, u.ignoredTables()
 	srcProduct := u.srcInfo.Product
+	srcIdxNote := SourceIndexAudit(u.srcIdx)
 	ctx, cancel := context.WithCancel(context.Background())
 	u.buildCancel = cancel
 	u.setBuildBusy(true)
 	u.buildBtn.SetText("Cancel")
 	u.progress.SetValue(0)
+	dlogBeginRun("build")
 	u.log(fmt.Sprintf("=== Building %s → %s %s %s (owner %s, seed %d, OS user %s) ===", src.Schema, tgt, schemaWord(tgt.Schema), tgt.Schema, owner, seed, osUser()))
 	mc := masker.Counts()
 	u.log(fmt.Sprintf("Masking: %d columns masked, %d kept, %d not sensitive, %d sensitive-looking NOT masked (new random Build key)",
@@ -249,7 +257,20 @@ func (u *appUI) runBuild() {
 		}
 		// Check this before cancel() below: cancel() itself marks ctx as cancelled.
 		cancelled := ctx.Err() != nil
+		outcome := "done"
+		switch {
+		case cancelled:
+			outcome = "cancelled"
+		case err != nil:
+			outcome = "failed"
+			dlog("error", "", -1, -1, "Build failed: "+err.Error())
+		}
+		total := time.Since(start)
 		fyne.Do(func() {
+			// after the result lines below, so they carry the run label too
+			defer dlogEndRun(outcome, total, runPhases(res, rep))
+			// temporary source indexes live until the Build is done (or cancelled)
+			defer u.dropSourceIndexes(nil)
 			cancel()
 			u.buildCancel = nil
 			u.buildBtn.SetText("Build")
@@ -285,6 +306,7 @@ func (u *appUI) runBuild() {
 				audit := NewMaskAudit(masker, src, tgt, res.Seed, pol, locale, res, AuditContext{
 					Tables: u.cat.Names, Choices: u.choices, VirtualFKs: u.prof.VirtualFKs, DetectedAt: u.prof.DetectedAt,
 					PolicyStatus: u.policyStatus(), Total: took, Report: rep, SourceServer: srcProduct,
+					SourceIndexes: srcIdxNote,
 				})
 				if path, err := audit.Write(u.auditDir()); err != nil {
 					u.log("Masking audit report could not be written: " + err.Error())

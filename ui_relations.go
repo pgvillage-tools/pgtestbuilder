@@ -191,8 +191,9 @@ func (rv *relationsView) updateFK(id widget.ListItemID, o fyne.CanvasObject) {
 
 	check := objs[0].(*widget.Check)
 	check.OnChanged = nil
-	check.SetChecked(!external && !u.doNotFollow()[fk.Name])
-	if external {
+	parentOnly := !external && u.classOf(fk.Child) == ClassParent
+	check.SetChecked(!external && !parentOnly && !u.doNotFollow()[fk.Name])
+	if external || parentOnly {
 		check.Disable()
 	} else {
 		check.Enable()
@@ -216,6 +217,9 @@ func (rv *relationsView) updateFK(id widget.ListItemID, o fyne.CanvasObject) {
 	var notes []string
 	if external {
 		notes = append(notes, "outside the schema: ignored")
+	}
+	if parentOnly {
+		notes = append(notes, "not followed (parent only)")
 	}
 	if fk.Self() {
 		notes = append(notes, "self reference")
@@ -271,7 +275,11 @@ func (rv *relationsView) updateVFK(id widget.ListItemID, o fyne.CanvasObject) {
 	objs[0].(*widget.Label).SetText(v.Name)
 	objs[1].(*widget.Label).SetText(relText(v.Child, v.ChildColumns, v.Parent, v.ParentColumns))
 	objs[2].(*widget.Label).SetText(v.Condition)
-	objs[3].(*widget.Label).SetText(orphanLabel(v.Orphans))
+	orph := orphanLabel(v.Orphans)
+	if u.classOf(v.Child) == ClassParent {
+		orph += "; not followed (parent only)"
+	}
+	objs[3].(*widget.Label).SetText(orph)
 	count := "not counted"
 	if r, ok := u.orphans[v.Name]; ok {
 		count = r.String()
@@ -283,6 +291,14 @@ func (rv *relationsView) updateVFK(id widget.ListItemID, o fyne.CanvasObject) {
 	name := v.Name
 	objs[5].(*widget.Button).OnTapped = func() { rv.showEditor(u.findVFK(name)) }
 	objs[6].(*widget.Button).OnTapped = func() { rv.deleteVFK(name) }
+}
+
+// classOf: the class chosen for a table ("" when unknown).
+func (u *appUI) classOf(table string) Class {
+	if ch := u.choices[table]; ch != nil {
+		return ch.Class
+	}
+	return ""
 }
 
 func (u *appUI) findVFK(name string) *VirtualFK {

@@ -1,0 +1,78 @@
+pgTestBuilder 1.3.0 (dev build) masking audit
+
+Build:      2026-11-25 11:25:39 CET
+Source:     postgres@192.168.178.140:5432/nibble schema nibdem
+            PostgreSQL 18.6
+Target:     postgres@192.168.178.140:5432/nibble schema ni_nibdem
+Seed:       42548670
+Run by:     robert (operating-system user)
+Policy:     default (fingerprint 6bf6d230a861), locale NL
+            the rules were saved with this policy
+Locales:    NL file 775ed9341db0, DE file a58d8d789906, UK file 98c9547cafe8, ES file d1f441a1a9e8
+Build key:  random, for this Build only; not stored
+Detect:     content detection last run 2026-11-25 11:25, saved in the profile (not run during this Build)
+Summary:    4 masked (0 of them in tables with no copied rows), 0 kept, 0 not sensitive, 0 NOT masked (no rule or not applied)
+
+Time breakdown
+  part                                time   share
+  selection                           515ms  17%
+  structure                           171ms  6%
+  data copy                           265ms  9%
+  keys, indexes, views                420ms  14%
+  comments, grants, refresh           0s     0%
+  analyze                             71ms   2%
+  owners                              119ms  4%
+  other (connecting, checks, commit)  1.5s   49%
+  total                               3s     100%
+
+Selection phases
+  phase           time   share
+  driving + full  94ms   3%
+  down            55ms   2%
+  orphans         30ms   1%
+  up              279ms  9%
+  counts          57ms   2%
+
+Data copy per table (slowest first)
+  table              rows   time   rows/s  masked columns
+  employees          2,692  101ms  26,630  4
+  departments        8      100ms  79      0
+  employee_projects  2,000  49ms   40,711  0
+  projects           100    15ms   6,797   0
+
+Slowest selection steps (0)
+
+Slowest keys, indexes and other structure steps (0)
+
+Tables (4): class and rows copied
+  table              class        rows
+  departments        full         8
+  employee_projects  follow       2,000
+  employees          follow       2,692
+  projects           driving 10%  100
+
+Virtual foreign keys (0)
+
+Masking per method (4)
+  method           columns  rows
+  fake_email       1        2,692
+  fake_first_name  1        2,692
+  fake_last_name   1        2,692
+  noise            1        2,692
+
+Masked columns (4)
+  column                method           locale  options                                  rows   note
+  employees.email       fake_email       NL      domain: example.invalid, hash_chars: 16  2,692  
+  employees.first_name  fake_first_name  NL      -                                        2,692  
+  employees.last_name   fake_last_name   NL      -                                        2,692  
+  employees.salary      noise            -       decimals: 2, percent: 10                 2,692  
+
+Key groups (0): references between these columns stay consistent
+
+Rule set, no rows copied (0): the table is empty in this Build
+
+Sensitive-looking, NOT masked (0)
+
+Kept by the DBA (0)
+
+Marked not sensitive by the DBA (0)
