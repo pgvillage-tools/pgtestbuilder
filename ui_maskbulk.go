@@ -53,6 +53,43 @@ func (u *appUI) afterMaskBulk() {
 	u.markDirty() // also rebuilds the Masking list
 }
 
+// maskReset is what Reset to suggestions would do to a list of columns.
+type maskReset struct {
+	set                        map[string]ColumnRule // new rule per column
+	changed, removed, unmasked []string              // unmasked: removed, but sensitive-looking (no method fits)
+	same                       int
+}
+
+// planMaskReset: every column gets the policy's suggestion; a column that is
+// not sensitive-looking, or has no fitting method, loses its rule.
+func planMaskReset(cat *Catalog, pol *MaskPolicy, cols []*ColInfo, rules map[string]ColumnRule) maskReset {
+	r := maskReset{set: map[string]ColumnRule{}}
+	for _, ci := range cols {
+		id := ci.ID()
+		cur, has := rules[id]
+		var want ColumnRule
+		ok := false
+		if ci.Category != "" {
+			want, ok = suggestRule(cat, pol, ci)
+		}
+		switch {
+		case ok && has && reflect.DeepEqual(cur, want):
+			r.same++
+		case ok:
+			r.set[id] = want
+			r.changed = append(r.changed, id)
+		case has:
+			r.removed = append(r.removed, id)
+			if ci.Category != "" {
+				r.unmasked = append(r.unmasked, id)
+			}
+		default:
+			r.same++
+		}
+	}
+	return r
+}
+
 // onResetMaskRules: the shown columns get the policy's suggestion, own choices
 // overwritten. Not sensitive-looking, or no fitting method: the rule is removed.
 func (u *appUI) onResetMaskRules() {
@@ -64,39 +101,9 @@ func (u *appUI) onResetMaskRules() {
 		dialog.ShowInformation("Reset to suggestions", "No columns in the list (outside ignored tables).\nClear the filter to reset every column.", u.w)
 		return
 	}
-	type change struct {
-		id   string
-		rule ColumnRule
-		set  bool // false = remove the rule
-	}
-	var changes []change
-	var changed, removed, unmasked []string
-	same := 0
-	for _, ci := range cols {
-		id := ci.ID()
-		cur, has := u.prof.ColumnRules[id]
-		var want ColumnRule
-		ok := false
-		if ci.Category != "" {
-			want, ok = suggestRule(u.cat, u.policy, ci)
-		}
-		switch {
-		case ok && has && reflect.DeepEqual(cur, want):
-			same++
-		case ok:
-			changes = append(changes, change{id, want, true})
-			changed = append(changed, id)
-		case has:
-			changes = append(changes, change{id, ColumnRule{}, false})
-			removed = append(removed, id)
-			if ci.Category != "" {
-				unmasked = append(unmasked, id)
-			}
-		default:
-			same++
-		}
-	}
-	if len(changes) == 0 {
+	plan := planMaskReset(u.cat, u.policy, cols, u.prof.ColumnRules)
+	changed, removed, unmasked, same := plan.changed, plan.removed, plan.unmasked, plan.same
+	if len(changed)+len(removed) == 0 {
 		dialog.ShowInformation("Reset to suggestions", fmt.Sprintf("The %d shown columns already have the policy's suggestion. Nothing to change.", len(cols)), u.w)
 		return
 	}
@@ -114,14 +121,13 @@ func (u *appUI) onResetMaskRules() {
 	}
 	text += "\n\nYour own choices in these columns are overwritten. Detect results are not changed. To undo: close without saving, or reload the profile."
 	u.maskBulkConfirm("Reset to suggestions", text, "Reset", func() {
-		for _, c := range changes {
-			if c.set {
-				u.prof.ColumnRules[c.id] = c.rule
-				u.log(fmt.Sprintf("Masking rule reset: %s → %s", c.id, c.rule.Method))
-			} else {
-				delete(u.prof.ColumnRules, c.id)
-				u.log("Masking rule removed (reset): " + c.id)
-			}
+		for _, id := range changed {
+			u.prof.ColumnRules[id] = plan.set[id]
+			u.log(fmt.Sprintf("Masking rule reset: %s → %s", id, plan.set[id].Method))
+		}
+		for _, id := range removed {
+			delete(u.prof.ColumnRules, id)
+			u.log("Masking rule removed (reset): " + id)
 		}
 		u.log(fmt.Sprintf("Reset to suggestions (policy %s): %d shown columns, %d rules changed, %d removed, %d unchanged",
 			u.policy.Name, len(cols), len(changed), len(removed), same))
@@ -129,16 +135,11 @@ func (u *appUI) onResetMaskRules() {
 	})
 }
 
-// onNoMaskingShown removes the rule of every shown column, after a warning that
-// names the sensitive-looking and key columns.
-func (u *appUI) onNoMaskingShown() {
-	if u.cols == nil {
-		return
-	}
-	cols := u.shownMaskColumns()
-	var withRule, sensitive, keys []string
+// planNoMasking: the columns with a rule, and which of them look sensitive or
+// are key columns (for the warning).
+func planNoMasking(cols []*ColInfo, rules map[string]ColumnRule) (withRule, sensitive, keys []string) {
 	for _, ci := range cols {
-		if _, ok := u.prof.ColumnRules[ci.ID()]; !ok {
+		if _, ok := rules[ci.ID()]; !ok {
 			continue
 		}
 		withRule = append(withRule, ci.ID())
@@ -149,6 +150,16 @@ func (u *appUI) onNoMaskingShown() {
 			keys = append(keys, ci.ID())
 		}
 	}
+	return
+}
+
+// onNoMaskingShown removes the rule of every shown column, after a warning that
+// names the sensitive-looking and key columns.
+func (u *appUI) onNoMaskingShown() {
+	if u.cols == nil {
+		return
+	}
+	withRule, sensitive, keys := planNoMasking(u.shownMaskColumns(), u.prof.ColumnRules)
 	if len(withRule) == 0 {
 		dialog.ShowInformation("No masking", "None of the shown columns has a masking rule. Nothing to remove.", u.w)
 		return

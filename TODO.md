@@ -77,6 +77,25 @@ Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    Now a column that is its own table's unique key is not suggested; real self references
    (`employees.manager_employee_id -> employees.id`) still are. Checked in the sandbox.
 
+8. **Tests with Ginkgo** (approved by Robert 2026-12-02, as in pgdemo and QNibbler; phase 1 built 2026-12-02 and
+   tested by Robert with the real Ginkgo (`ginkgo -r -v`): 2 suites passed)
+   Ginkgo v2.35.0 and Gomega v1.44.0 (Robert adds them with `go get`), a suite in package main
+   (`pgTestBuilder_suite_test.go`) and one for `internal/nibbler`; `go test ./...` or
+   `ginkgo -r -v`. Checked in the sandbox against a stand-in with the same API. Lessons from
+   pgdemo: no HaveKey / ContainElement on a large collection in a loop; no package-level name that
+   Ginkgo or Gomega also exports (checked: none of the 137 exported names of package main clashes).
+   - Phase 1, no database (all at once, Robert's choice): classify (class suggestion), vfk
+     (suggestions incl. no column to itself, validation), srcidx (2% rule, shares, index names),
+     mask (methods deterministic, Type4Type, BSN, IBAN, key-safe), policy (suggested rule, Reset),
+     profile (save/load, unknown class), logan (analyser on a sample log), nibbler.
+     Built: 10 files, 119 specs (115 in package main, 4 in internal/nibbler); all pass in the
+     sandbox against the stand-in, and three bugs put in on purpose (the self-column suggestion,
+     the 2% boundary, Parent only in the down steps) were each caught. For testability the
+     decision part of Reset / No masking moved into planMaskReset and planNoMasking
+     (`ui_maskbulk.go`, no change in behaviour). README section "Tests".
+   - Phase 2, with a database (right after phase 1): selection and Build against a real
+     PostgreSQL, skipped when no test database is set.
+
 **Released: pgTestBuilder 1.4.1** (frozen 2026-11-27, `releases/pgTestBuilder/1.4.1/`, see
 `RELEASE-1.4.1.md`; 1.4.0 unchanged in `releases/pgTestBuilder/1.4.0/`). Packages built by Robert
 2026-11-27 and in the release folder, SHA256SUMS over all 5 files (checked); the Linux program
