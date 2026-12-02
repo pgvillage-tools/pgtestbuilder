@@ -36,6 +36,8 @@ type maskingView struct {
 	reloadBtn     *widget.Button
 	newLocaleBtn  *widget.Button
 	previewBtn    *widget.Button
+	resetBtn      *widget.Button // 1.4.2: shown columns back to the suggestions
+	noneBtn       *widget.Button // 1.4.2: no masking for the shown columns
 	root          fyne.CanvasObject
 }
 
@@ -54,6 +56,8 @@ func newMaskingView(u *appUI) *maskingView {
 	mv.detectBtn = widget.NewButton("Detect", u.onDetect)
 	mv.applyBtn = widget.NewButton("Apply suggestions", u.applyMaskSuggestions)
 	mv.previewBtn = widget.NewButton("Preview", u.onMaskPreview)
+	mv.resetBtn = widget.NewButton("Reset to suggestions...", u.onResetMaskRules)
+	mv.noneBtn = widget.NewButton("No masking for shown columns...", u.onNoMaskingShown)
 	mv.locale = widget.NewSelect((*LocaleSet)(nil).Codes(), nil)
 	mv.filter = widget.NewEntry()
 	mv.filter.SetPlaceHolder("Filter by table or column")
@@ -85,7 +89,7 @@ func newMaskingView(u *appUI) *maskingView {
 	tools := container.NewHBox(widget.NewLabel("Locale:"), mv.locale, mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn)
 	top := container.NewVBox(
 		container.NewBorder(nil, nil, nil, tools, mv.policyLb),
-		container.NewBorder(nil, nil, nil, mv.onlySensitive, mv.filter),
+		container.NewBorder(nil, nil, nil, container.NewHBox(mv.onlySensitive, mv.resetBtn, mv.noneBtn), mv.filter),
 		mv.summary, header, widget.NewSeparator())
 	mv.root = container.NewBorder(top, nil, nil, nil, mv.list)
 	mv.setEnabled(false)
@@ -93,7 +97,7 @@ func newMaskingView(u *appUI) *maskingView {
 }
 
 func (mv *maskingView) setEnabled(on bool) {
-	for _, b := range []*widget.Button{mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn} {
+	for _, b := range []*widget.Button{mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn, mv.resetBtn, mv.noneBtn} {
 		if on {
 			b.Enable()
 		} else {

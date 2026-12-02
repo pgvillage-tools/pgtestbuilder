@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "name": "default",
+  "locale": "NL",
+  "sample_rows": 1000,
+  "categories": {
+    "birth_date": {
+      "method": "date_shift",
+      "options": {
+        "days": 30
+      }
+    },
+    "bsn": {
+      "method": "fake_bsn"
+    },
+    "city": {
+      "method": "fake_city"
+    },
+    "credit_card": {
+      "method": "partial",
+      "options": {
+        "keep_last": 4
+      }
+    },
+    "email": {
+      "method": "fake_email"
+    },
+    "first_name": {
+      "method": "fake_first_name"
+    },
+    "free_text": {
+      "method": "scrub"
+    },
+    "full_name": {
+      "method": "fake_full_name"
+    },
+    "gender": {
+      "method": "shuffle"
+    },
+    "house_number": {
+      "method": "fake_house_number"
+    },
+    "iban": {
+      "method": "fake_iban"
+    },
+    "ip_address": {
+      "method": "fake_ip"
+    },
+    "last_name": {
+      "method": "fake_last_name"
+    },
+    "license_plate": {
+      "method": "partial",
+      "options": {
+        "keep_last": 0
+      }
+    },
+    "phone": {
+      "method": "fake_phone"
+    },
+    "postcode": {
+      "method": "fake_postcode"
+    },
+    "salary": {
+      "method": "noise",
+      "options": {
+        "percent": 10
+      }
+    },
+    "secret": {
+      "method": "hash"
+    },
+    "street": {
+      "method": "fake_street"
+    }
+  },
+  "name_detectors": [
+    {
+      "pattern": "(^|_)(e_?mail|e_?mail_?(adres|address)|mail_?(adres|address)|emailadres)($|_)",
+      "category": "email"
+    },
+    {
+      "pattern": "(^|_)(first_?name|fname|given_?name|voornaam|voornamen|roepnaam|initials|voorletters)($|_)",
+      "category": "first_name"
+    },
+    {
+      "pattern": "(^|_)(last_?name|lname|surname|family_?name|achternaam|geslachtsnaam|tussenvoegsel)($|_)",
+      "category": "last_name"
+    },
+    {
+      "pattern": "^(name|naam|full_?name|volledige_?naam|display_?name|contact_?name)$",
+      "table_pattern": "(^|_)(customer|client|klant|employee|medewerker|person|persoon|personen|contact|user|gebruiker|member|lid|leden|patient|student|leerling|author|auteur|supplier|leverancier|citizen|burger|relatie|account)(s|en)?$",
+      "types": "text",
+      "category": "full_name"
+    },
+    {
+      "pattern": "(^|_)(card_?holder|card_?holder_?name|holder_?name|account_?holder|account_?holder_?name|rekeninghouder|tenaamstelling|ten_?name_?van)($|_)",
+      "types": "text",
+      "category": "full_name"
+    },
+    {
+      "pattern": "(^|_)(phone|phone_?(number|nr)|tel|telephone|telefoon|telefoonnummer|tel_?nr|mobile|mobiel|mobile_?phone|gsm|fax)($|_)",
+      "category": "phone"
+    },
+    {
+      "pattern": "(^|_)(street|street_?name|straat|straatnaam|address_?line_?\\d?|address|adres)($|_)",
+      "types": "text",
+      "category": "street"
+    },
+    {
+      "pattern": "(^|_)(house_?(number|nr|no)|huisnummer|huisnr|huis_?nr)($|_)",
+      "category": "house_number"
+    },
+    {
+      "pattern": "(^|_)(postcode|postal_?code|post_?code|zip|zip_?code)($|_)",
+      "types": "text",
+      "category": "postcode"
+    },
+    {
+      "pattern": "(^|_)(city|town|woonplaats|plaats|stad|plaatsnaam)($|_)",
+      "types": "text",
+      "category": "city"
+    },
+    {
+      "pattern": "(^|_)(birth_?date|date_?of_?birth|dob|birthday|geboorte_?datum|geb_?datum|geboortedag)($|_)",
+      "category": "birth_date"
+    },
+    {
+      "pattern": "(^|_)(bsn|burgerservicenummer|sofi_?(nr|nummer)?|citizen_?service_?number)($|_)",
+      "category": "bsn"
+    },
+    {
+      "pattern": "(^|_)(iban|bank_?account|bank_?account_?(number|nr)|rekening_?nummer|rekeningnr|bankrekening)($|_)",
+      "category": "iban"
+    },
+    {
+      "pattern": "(^|_)(credit_?card|creditcard|card_?number|cc_?number|kaartnummer)($|_)",
+      "category": "credit_card"
+    },
+    {
+      "pattern": "(^|_)(ip|ip_?address|ip_?adres|client_?ip|remote_?addr|remote_?ip)($|_)",
+      "category": "ip_address"
+    },
+    {
+      "pattern": "(^|_)(salary|salaris|wage|wages|loon|income|inkomen|bruto_?loon|netto_?loon)($|_)",
+      "types": "number",
+      "category": "salary"
+    },
+    {
+      "pattern": "(^|_)(gender|geslacht|sex)($|_)",
+      "category": "gender"
+    },
+    {
+      "pattern": "(^|_)(password|passwd|pwd|wachtwoord|password_?hash|secret|api_?key|token)($|_)",
+      "types": "text",
+      "category": "secret"
+    },
+    {
+      "pattern": "(^|_)(kenteken|license_?plate|licence_?plate|number_?plate)($|_)",
+      "category": "license_plate"
+    },
+    {
+      "pattern": "(^|_)(notes?|comments?|remarks?|opmerkingen?|opmerking|toelichting|memo|body|message|bericht|description|omschrijving)($|_)",
+      "types": "text",
+      "category": "free_text"
+    }
+  ],
+  "content_detectors": [
+    {
+      "detector": "email",
+      "category": "email",
+      "min_share": 0.3
+    },
+    {
+      "detector": "iban",
+      "category": "iban",
+      "min_share": 0.3
+    },
+    {
+      "detector": "bsn",
+      "category": "bsn",
+      "min_share": 0.5
+    },
+    {
+      "detector": "phone_nl",
+      "category": "phone",
+      "min_share": 0.3
+    },
+    {
+      "detector": "postcode_nl",
+      "category": "postcode",
+      "min_share": 0.5
+    },
+    {
+      "detector": "ip",
+      "category": "ip_address",
+      "min_share": 0.5
+    },
+    {
+      "detector": "credit_card",
+      "category": "credit_card",
+      "min_share": 0.5
+    },
+    {
+      "detector": "license_plate_nl",
+      "category": "license_plate",
+      "min_share": 0.6
+    }
+  ],
+  "dictionaries": {
+    "NL": [
+      "builtin:nl"
+    ],
+    "neutral": [
+      "builtin:neutral"
+    ]
+  }
+}

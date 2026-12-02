@@ -1,0 +1,509 @@
+{
+  "version": 1,
+  "source": {
+    "host": "192.168.178.140",
+    "port": "5432",
+    "database": "nibble",
+    "user": "postgres",
+    "sslmode": "prefer",
+    "schema": "nibsec_10m"
+  },
+  "target": {
+    "host": "",
+    "port": "",
+    "database": "",
+    "user": "",
+    "sslmode": "",
+    "schema": ""
+  },
+  "seed": 22344566,
+  "tables": {
+    "addresses": {
+      "class": "follow"
+    },
+    "app_settings": {
+      "class": "full"
+    },
+    "attachments": {
+      "class": "follow"
+    },
+    "bill_of_materials": {
+      "class": "follow"
+    },
+    "countries": {
+      "class": "full"
+    },
+    "currencies": {
+      "class": "full"
+    },
+    "customer_contacts": {
+      "class": "follow"
+    },
+    "customer_notes": {
+      "class": "follow"
+    },
+    "customer_segments": {
+      "class": "full"
+    },
+    "customers": {
+      "class": "driving",
+      "percent": 10
+    },
+    "departments": {
+      "class": "follow"
+    },
+    "employee_notes": {
+      "class": "follow"
+    },
+    "employees": {
+      "class": "follow"
+    },
+    "exchange_rates": {
+      "class": "full"
+    },
+    "invoice_lines": {
+      "class": "follow"
+    },
+    "invoices": {
+      "class": "follow"
+    },
+    "login_events": {
+      "class": "follow"
+    },
+    "payment_cards": {
+      "class": "follow"
+    },
+    "payments": {
+      "class": "follow"
+    },
+    "persons": {
+      "class": "follow"
+    },
+    "price_list_items": {
+      "class": "follow"
+    },
+    "price_lists": {
+      "class": "full"
+    },
+    "product_categories": {
+      "class": "full"
+    },
+    "product_suppliers": {
+      "class": "follow"
+    },
+    "products": {
+      "class": "follow"
+    },
+    "project_members": {
+      "class": "follow"
+    },
+    "projects": {
+      "class": "follow"
+    },
+    "purchase_order_lines": {
+      "class": "follow"
+    },
+    "purchase_orders": {
+      "class": "follow"
+    },
+    "regions": {
+      "class": "full"
+    },
+    "sales_order_lines": {
+      "class": "follow"
+    },
+    "sales_orders": {
+      "class": "follow"
+    },
+    "shipment_lines": {
+      "class": "follow"
+    },
+    "shipments": {
+      "class": "follow"
+    },
+    "stock_levels": {
+      "class": "follow"
+    },
+    "suppliers": {
+      "class": "follow"
+    },
+    "ticket_comments": {
+      "class": "follow"
+    },
+    "tickets": {
+      "class": "follow"
+    },
+    "timesheets": {
+      "class": "follow"
+    },
+    "units_of_measure": {
+      "class": "full"
+    },
+    "vehicles": {
+      "class": "follow"
+    },
+    "warehouses": {
+      "class": "follow"
+    }
+  },
+  "virtual_fks": [
+    {
+      "name": "customer_notes_customer_id_vfk",
+      "child": "customer_notes",
+      "child_columns": [
+        "customer_id"
+      ],
+      "parent": "customers",
+      "parent_columns": [
+        "id"
+      ],
+      "orphans": "leave_out"
+    },
+    {
+      "name": "employee_notes_employee_id_vfk",
+      "child": "employee_notes",
+      "child_columns": [
+        "employee_id"
+      ],
+      "parent": "employees",
+      "parent_columns": [
+        "id"
+      ],
+      "orphans": "leave_out"
+    }
+  ],
+  "do_not_follow": [],
+  "rejected_suggestions": [],
+  "column_rules": {
+    "addresses.city": {
+      "method": "fake_city"
+    },
+    "addresses.house_number": {
+      "method": "fake_house_number"
+    },
+    "addresses.postal_code": {
+      "method": "fake_postcode"
+    },
+    "addresses.street": {
+      "method": "fake_street"
+    },
+    "customer_contacts.details": {
+      "method": "json"
+    },
+    "customer_contacts.email": {
+      "method": "fake_email"
+    },
+    "customer_contacts.first_name": {
+      "method": "fake_first_name"
+    },
+    "customer_contacts.last_name": {
+      "method": "fake_last_name"
+    },
+    "customer_contacts.person_bsn": {
+      "method": "key_map"
+    },
+    "customer_contacts.phone": {
+      "method": "fake_phone"
+    },
+    "customer_notes.notes": {
+      "method": "scrub"
+    },
+    "customers.iban": {
+      "method": "fake_iban"
+    },
+    "customers.name": {
+      "method": "fake_company"
+    },
+    "employee_notes.notes": {
+      "method": "scrub"
+    },
+    "employees.bsn": {
+      "method": "key_map"
+    },
+    "employees.email": {
+      "method": "fake_email"
+    },
+    "employees.first_name": {
+      "method": "fake_first_name"
+    },
+    "employees.iban": {
+      "method": "fake_iban"
+    },
+    "employees.last_name": {
+      "method": "fake_last_name"
+    },
+    "employees.password_hash": {
+      "method": "hash"
+    },
+    "employees.salary": {
+      "method": "noise",
+      "options": {
+        "percent": 10
+      }
+    },
+    "invoice_lines.description": {
+      "method": "scrub"
+    },
+    "login_events.ip_address": {
+      "method": "fake_ip"
+    },
+    "payment_cards.card_number": {
+      "method": "partial",
+      "options": {
+        "keep_last": 4
+      }
+    },
+    "payment_cards.holder_name": {
+      "method": "fake_full_name"
+    },
+    "persons.birth_date": {
+      "method": "date_shift",
+      "options": {
+        "days": 30
+      }
+    },
+    "persons.bsn": {
+      "method": "key_map"
+    },
+    "persons.email": {
+      "method": "fake_email"
+    },
+    "persons.first_name": {
+      "method": "fake_first_name"
+    },
+    "persons.gender": {
+      "method": "shuffle"
+    },
+    "persons.iban": {
+      "method": "fake_iban"
+    },
+    "persons.last_name": {
+      "method": "fake_last_name"
+    },
+    "persons.phone": {
+      "method": "fake_phone"
+    },
+    "suppliers.iban": {
+      "method": "fake_iban"
+    },
+    "suppliers.name": {
+      "method": "fake_company"
+    },
+    "ticket_comments.body": {
+      "method": "scrub"
+    },
+    "timesheets.description": {
+      "method": "scrub"
+    },
+    "vehicles.driver_bsn": {
+      "method": "key_map"
+    },
+    "vehicles.license_plate": {
+      "method": "partial",
+      "options": {
+        "keep_last": 0
+      }
+    }
+  },
+  "detected_at": "2026-11-27T10:53:49.187188+01:00",
+  "detected": {
+    "addresses.postal_code": {
+      "category": "postcode",
+      "reasons": [
+        "name looks like postcode",
+        "100% of 1,000 sampled values look like postcode_nl"
+      ]
+    },
+    "customer_contacts.details": {
+      "category": "json_pii",
+      "reasons": [
+        "100% of 1,000 sampled documents hold personal data (contact.email, contact.phone)"
+      ],
+      "json_paths": {
+        "contact.email": "email",
+        "contact.phone": "phone"
+      }
+    },
+    "customer_contacts.email": {
+      "category": "email",
+      "reasons": [
+        "name looks like email",
+        "100% of 1,000 sampled values look like email"
+      ]
+    },
+    "customer_contacts.person_bsn": {
+      "category": "bsn",
+      "reasons": [
+        "name looks like bsn",
+        "100% of 1,000 sampled values look like bsn"
+      ]
+    },
+    "customer_contacts.phone": {
+      "category": "phone",
+      "reasons": [
+        "name looks like phone",
+        "100% of 1,000 sampled values look like phone_nl"
+      ]
+    },
+    "customer_notes.notes": {
+      "category": "free_text",
+      "reasons": [
+        "name looks like free_text",
+        "45% of 1,000 sampled values contain IBANs, email addresses, phone numbers"
+      ]
+    },
+    "customers.iban": {
+      "category": "iban",
+      "reasons": [
+        "name looks like iban",
+        "100% of 799 sampled values look like iban"
+      ]
+    },
+    "customers.name": {
+      "category": "company_name",
+      "reasons": [
+        "52% of 1,000 sampled values look like company_name (name suggested full_name)"
+      ]
+    },
+    "employee_notes.notes": {
+      "category": "free_text",
+      "reasons": [
+        "name looks like free_text",
+        "49% of 1,000 sampled values contain IBANs, email addresses, phone numbers"
+      ]
+    },
+    "employees.bsn": {
+      "category": "bsn",
+      "reasons": [
+        "name looks like bsn",
+        "100% of 1,000 sampled values look like bsn"
+      ]
+    },
+    "employees.email": {
+      "category": "email",
+      "reasons": [
+        "name looks like email",
+        "100% of 1,000 sampled values look like email"
+      ]
+    },
+    "employees.iban": {
+      "category": "iban",
+      "reasons": [
+        "name looks like iban",
+        "100% of 1,000 sampled values look like iban"
+      ]
+    },
+    "login_events.ip_address": {
+      "category": "ip_address",
+      "reasons": [
+        "name looks like ip_address",
+        "100% of 1,000 sampled values look like ip"
+      ]
+    },
+    "payment_cards.card_number": {
+      "category": "credit_card",
+      "reasons": [
+        "name looks like credit_card",
+        "100% of 1,000 sampled values look like credit_card"
+      ]
+    },
+    "persons.bsn": {
+      "category": "bsn",
+      "reasons": [
+        "name looks like bsn",
+        "100% of 1,000 sampled values look like bsn"
+      ]
+    },
+    "persons.email": {
+      "category": "email",
+      "reasons": [
+        "name looks like email",
+        "100% of 1,000 sampled values look like email"
+      ]
+    },
+    "persons.iban": {
+      "category": "iban",
+      "reasons": [
+        "name looks like iban",
+        "100% of 1,000 sampled values look like iban"
+      ]
+    },
+    "persons.phone": {
+      "category": "phone",
+      "reasons": [
+        "name looks like phone",
+        "100% of 1,000 sampled values look like phone_nl"
+      ]
+    },
+    "suppliers.iban": {
+      "category": "iban",
+      "reasons": [
+        "name looks like iban",
+        "100% of 1,000 sampled values look like iban"
+      ]
+    },
+    "ticket_comments.body": {
+      "category": "free_text",
+      "reasons": [
+        "name looks like free_text",
+        "100% of 1,000 sampled values contain IBANs, email addresses, phone numbers"
+      ]
+    },
+    "vehicles.driver_bsn": {
+      "category": "bsn",
+      "reasons": [
+        "name looks like bsn",
+        "100% of 1,000 sampled values look like bsn"
+      ]
+    },
+    "vehicles.license_plate": {
+      "category": "license_plate",
+      "reasons": [
+        "name looks like license_plate",
+        "100% of 1,000 sampled values look like license_plate_nl"
+      ]
+    }
+  },
+  "policy_fingerprint": "6bf6d230a861",
+  "policy_suggestions": {
+    "addresses.city": "city:fake_city",
+    "addresses.house_number": "house_number:fake_house_number",
+    "addresses.postal_code": "postcode:fake_postcode",
+    "addresses.street": "street:fake_street",
+    "customer_contacts.details": "json_pii:json",
+    "customer_contacts.email": "email:fake_email",
+    "customer_contacts.first_name": "first_name:fake_first_name",
+    "customer_contacts.last_name": "last_name:fake_last_name",
+    "customer_contacts.person_bsn": "bsn:key_map",
+    "customer_contacts.phone": "phone:fake_phone",
+    "customer_notes.notes": "free_text:scrub",
+    "customers.iban": "iban:fake_iban",
+    "customers.name": "company_name:fake_company",
+    "employee_notes.notes": "free_text:scrub",
+    "employees.bsn": "bsn:key_map",
+    "employees.email": "email:fake_email",
+    "employees.first_name": "first_name:fake_first_name",
+    "employees.iban": "iban:fake_iban",
+    "employees.last_name": "last_name:fake_last_name",
+    "employees.password_hash": "secret:hash",
+    "employees.salary": "salary:noise",
+    "invoice_lines.description": "free_text:scrub",
+    "login_events.ip_address": "ip_address:fake_ip",
+    "payment_cards.card_number": "credit_card:partial",
+    "payment_cards.holder_name": "full_name:fake_full_name",
+    "persons.birth_date": "birth_date:date_shift",
+    "persons.bsn": "bsn:key_map",
+    "persons.email": "email:fake_email",
+    "persons.first_name": "first_name:fake_first_name",
+    "persons.gender": "gender:shuffle",
+    "persons.iban": "iban:fake_iban",
+    "persons.last_name": "last_name:fake_last_name",
+    "persons.phone": "phone:fake_phone",
+    "suppliers.iban": "iban:fake_iban",
+    "suppliers.name": "company_name:fake_company",
+    "ticket_comments.body": "free_text:scrub",
+    "timesheets.description": "free_text:scrub",
+    "vehicles.driver_bsn": "bsn:key_map",
+    "vehicles.license_plate": "license_plate:partial"
+  }
+}

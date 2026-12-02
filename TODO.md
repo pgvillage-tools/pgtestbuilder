@@ -1,6 +1,6 @@
 # TODO – pgTestBuilder
 
-Status of 2026-11-25. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
+Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
 
 ## Open
 
@@ -37,8 +37,50 @@ Status of 2026-11-25. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    To decide: where to set it (Relationships tab per foreign key), multi-column keys (all
    columns NULL), and the interplay with masking of the same column.
 
-**Next release: pgTestBuilder 1.4.1** (`build/VERSION` is 1.4.1, work started 2026-11-25;
-1.4.0 is frozen and unchanged in `releases/pgTestBuilder/1.4.0/`). In it so far:
+5. **Measure the temporary indexes at 1%** (from the 1.4.1 test)
+   nibsec_10m, customers 1% driving, seed 22344566: Calculate without indexes, then with the 3
+   proposed (sales_orders, purchase_order_lines, tickets); compare the "Down, round ..." steps
+   and the index build time in the log analyser. Also check that the second window shows the
+   exact share and "last Calculate: X s in these steps".
+
+6. **Masking tab: "Reset to suggestions" and "No masking for shown columns"** (design approved by
+   Robert 2026-12-01, built 2026-12-01 for 1.4.2 in `ui_maskbulk.go`, tested by Robert 2026-12-01: both buttons work; `build/VERSION` is
+   1.4.2)
+   Robert's questions: a bulk button like *Set class for shown tables...* on the Tables tab; and
+   how to return to the default after changes. *Detect* + *Apply suggestions* does not do that:
+   Apply only fills columns without a rule, and *Update N rules* after a Detect only lists rules
+   that still follow the old suggestion.
+   Design:
+   - Two buttons next to *Apply suggestions*, both acting on the **shown columns** (the filter
+     plus *Only sensitive*; an empty filter = all columns), ignored tables left out, both with a
+     confirmation first (Cancel changes nothing), every change in the Log, profile "unsaved
+     changes" (undo = close without saving or reload the profile).
+   - **Reset to suggestions...**: the shown columns get what the policy suggests, own choices
+     overwritten. Sensitive-looking: the suggested method (key-safe on key columns, `key_map` on
+     UNIQUE columns where needed); not sensitive-looking: the rule is removed; sensitive-looking
+     without a fitting method: the rule is removed (⚠ copied unmasked, as after Apply).
+     Confirmation e.g. "Reset 40 shown columns: 6 rules change, 2 rules removed
+     (customers.nickname, ...), 32 unchanged". Detect results are not touched (run Detect again
+     for those).
+   - **No masking for shown columns...**: removes the rule of every shown column, after a
+     warning: "No masking for 15 shown columns. 9 of them look sensitive (customers.email,
+     persons.bsn, ...): their data will be copied unmasked into the target. 3 are key columns:
+     their whole key group is no longer masked. [Cancel] [Remove masking]". When none looks
+     sensitive, a short confirmation. The audit report and the release check still show those
+     columns as copied unmasked.
+   - Not built: one method for many columns at once (makes little sense, e.g. fake postcode on
+     every column); setting a method stays per column.
+
+7. **Virtual FK suggestion pointing a column to itself** (found by Robert 2026-12-01, fixed for
+   1.4.2 in `vfk.go`, to test): `employees(employee_code) -> employees(employee_code)` was
+   suggested, because `employee_code` ends in `_code` and is a unique key of `employees` itself.
+   Now a column that is its own table's unique key is not suggested; real self references
+   (`employees.manager_employee_id -> employees.id`) still are. Checked in the sandbox.
+
+**Released: pgTestBuilder 1.4.1** (frozen 2026-11-27, `releases/pgTestBuilder/1.4.1/`, see
+`RELEASE-1.4.1.md`; 1.4.0 unchanged in `releases/pgTestBuilder/1.4.0/`). Packages built by Robert
+2026-11-27 and in the release folder, SHA256SUMS over all 5 files (checked); the Linux program
+says "pgTestBuilder 1.4.1" (checked in the sandbox). Sources also in Robert's git. In it:
 - **Table class "Parent only"** (built 2026-11-26, tested by Robert on Nibble mini (nibmini_lrg),
   seed 690339688, customers 10% driving: addresses Follow 35,937 rows (17.3%), customers 2,541,
   orders 4,046, invoices 3,641, shipments 2,882, the hint on addresses; addresses Parent only
@@ -64,7 +106,7 @@ Status of 2026-11-25. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
   sandbox (PostgreSQL 16, a mini schema like Nibble mini: 1,000 customers 10% driving, 2,000
   addresses, 3,000 orders with 20% to another customer's address): Follow 345 orders / 160
   customers with the hint; Parent only 300 orders / 135 customers ("needed by: addresses 35").
-- **Smarter temporary source indexes** (built 2026-11-25, still to check; the design below): an
+- **Smarter temporary source indexes** (built 2026-11-25; checked by Robert 2026-11-27 on nibsec_10m: 10% and 2% no proposal, 1% three proposals (sales_orders, purchase_order_lines, tickets), the seed hint with an empty Seed field; the gain with/without at 1% is open item 5; the design below): an
   index is only proposed when its "down" step reads less than 2% of the child table (share =
   selected rows of the parent / all its rows), from the last Calculate (the Preview result), else
   estimated from the classes; others are not listed. The window shows per index "reads ~0.4%"

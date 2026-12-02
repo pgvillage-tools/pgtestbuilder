@@ -321,6 +321,9 @@ func SuggestVirtualFKs(c *Catalog, existing []VirtualFK, rejected []string) []VF
 			if key == nil {
 				continue
 			}
+			if parent == t && key.Name == col.Name {
+				continue // the column is the table's own unique key (employees.employee_code), not a reference
+			}
 			if col.Type != key.Type && (typeFamily(col.Type) == "" || typeFamily(col.Type) != typeFamily(key.Type)) {
 				continue
 			}

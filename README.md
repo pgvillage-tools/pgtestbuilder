@@ -3,24 +3,29 @@
 Desktop tool (Go + Fyne) that copies a **referentially sane subset** of a PostgreSQL schema
 into a new schema, for building test databases. See `DESIGN.md` for the full design.
 
-## Status: version 1.4.0 (2026-11-25)
+## Status: version 1.4.1 (2026-11-27)
 
 All 6 stages of the design are built, plus masking, the audit report, the command line, packages
-and locale files. New in 1.4.0 (details in `releases/pgTestBuilder/1.4.0/RELEASE-1.4.0.md`):
-temporary source indexes (proposed before Calculate and Build, created only with your approval,
-dropped afterwards) and an About window (Help → About pgTestBuilder).
-New in 1.3.0 (`releases/pgTestBuilder/1.3.0/RELEASE-1.3.0.md`): the
-detailed log (every SQL statement and step with its duration, "Where the time went") and the log
-analyser, and a faster selection and Build (Calculate 9.1 s -> 5.5 s, Build 23.3 s -> 14.2 s on a
-42-table test schema): EXPLAIN only for large tables, one call per Build step, fewer ANALYZEs.
-New in 1.2.1 (`releases/pgTestBuilder/1.2.1/RELEASE-1.2.1.md`): the
-server product in the checks and the audit report with a warning for PostgreSQL forks (e.g. EDB),
-skipped tables counted in the *Detect* summary, and three startup lines in the Log.
-New in 1.2.0 (`releases/pgTestBuilder/1.2.0/RELEASE-1.2.0.md`): one shared data
-folder per computer for every user, PostgreSQL 15 and newer, setting the class of many tables at
-once with a name pattern, a faster and more robust *Detect* on large schemas, schemas without
-tables hidden in the schema list, relationship suggestions for ignored tables left out, and the
-right version in the Linux and Windows packages. Earlier: `releases/pgTestBuilder/1.1.0/RELEASE-1.1.0.md`.
+and locale files. New per version:
+
+- **1.4.1**: the table class *Parent only*, where the rows of a table come from in the Preview
+  (with the hint "consider Parent only"), and temporary source indexes only proposed when they
+  help (below 2%).
+- **1.4.0**: temporary source indexes (proposed before Calculate and Build, created only with
+  your approval, dropped afterwards) and an About window (Help → About pgTestBuilder).
+- **1.3.0**: the detailed log (every SQL statement and step with its duration, "Where the time
+  went") and the log analyser, and a faster selection and Build (Calculate 9.1 s -> 5.5 s, Build
+  23.3 s -> 14.2 s on a 42-table test schema): EXPLAIN only for large tables, one call per Build
+  step, fewer ANALYZEs.
+- **1.2.1**: the server product in the checks and the audit report with a warning for PostgreSQL
+  forks (e.g. EDB), skipped tables counted in the *Detect* summary, and three startup lines in
+  the Log.
+- **1.2.0**: one shared data folder per computer for every user, PostgreSQL 15 and newer,
+  setting the class of many tables at once with a name pattern, a faster and more robust
+  *Detect* on large schemas, schemas without tables hidden in the schema list, relationship
+  suggestions for ignored tables left out, and the right version in the Linux and Windows
+  packages.
+
 Open work: `TODO.md` on the stick.
 
 Working now:
@@ -62,6 +67,7 @@ Working now:
   columns, self references, NOT ENFORCED, temporal). Tables that were never analyzed are counted
   (max 5 seconds per table).
 - **Tables tab**: suggested class per table (Full / Driving / Follow / Ignore) with the reason,
+  or *Parent only* (1.4.1, never suggested, the DBA chooses it),
   ★ driving candidates, filter, sort, percentage per driving table. The name filter takes a
   pattern too (1.2.0): `his_%` or `his_*` = every table starting with `his_` (`%` and `*` = any
   text, `_` is an ordinary character). **Set class for shown tables...** gives every table in
@@ -238,6 +244,25 @@ Working now:
   many selected rows (e.g. 2 million contacts at 10% driving), PostgreSQL reads the whole table
   anyway and the index is not used (measured on a 10-million-row schema, 2026-11-25). To compare
   runs with and without indexes, fill in a fixed **Seed**: otherwise each run selects other rows.
+  Since 1.4.1 an index is only proposed when its "down" step reads **less than 2%** of the
+  table (2% itself gives no proposal): share = selected rows of the parent / all its rows, from
+  the last Calculate, or estimated from the classes before the first one (driving p% -> p%, Full
+  -> 100%, Follow -> the highest driving percentage). Others are not listed; when nothing helps,
+  no window. The window shows per index "reads ~0.4%" ("(estimate)" before the first
+  Calculate) and "last Calculate: X s in these steps", and with an empty Seed field it advises
+  a fixed seed. Checked on nibsec_10m: proposals at 1% driving, none at 2% and 10%.
+- **Parent only** (1.4.1): a one-way street for shared tables such as `addresses`. The table
+  only gets the rows that other selected rows point to (their parents); its rows never pull in
+  children, so a shared address does not bring all orders, invoices and shipments that use it.
+  Its foreign keys show "not followed (parent only)" in the Relationships tab (change the class
+  instead). Not for tables in the chain of the driving table (e.g. orders, invoices): that
+  empties the chain.
+- **Where the rows come from** (1.4.1): the Preview counts per relationship the rows each step
+  adds. Driving tables: "10% chosen + 60 rows needed by other selected rows: addresses 32 ·
+  orders 28"; tables with more than one source: "children of: ..." and "parents for: ...".
+  A Follow table that passes rows down into a table a driving table also reaches gets the hint
+  "45 rows of orders came in through addresses, not through a driving table: consider "Parent
+  only" for addresses" (first in its notes).
 - **About** (1.4.0): *Help → About pgTestBuilder* shows the version, the Nibbler (the animation of
   QNibbler) and where the data folder, policy, locales, audit reports and logs are.
 - **Log analyser** (1.3.0): the button *Log analyser* in the Log tab (and in the question at
