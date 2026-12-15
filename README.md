@@ -646,3 +646,9 @@ They are in one shared data folder per computer:
 Saved in `profiles/` in the data folder (above).
 File name: `host_port_database_schema.json`; for several schemas the names are joined with `+`
 after their common prefix (`host_port_database_nibent_core+fleet+hr.json`).
+
+
+
+## License
+
+pgtestbuilder is open source, under the [GNU General Public License v3.0](LICENSE).
