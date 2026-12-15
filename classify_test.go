@@ -69,7 +69,7 @@ var _ = Describe("Table classes", func() {
 
 	Describe("labels", func() {
 		It("has a label per class, in the order of the window", func() {
-			Expect(classLabels()).To(Equal([]string{"Full", "Driving", "Follow", "Parent only", "Ignore"}))
+			Expect(classLabels()).To(Equal([]string{"Full", "Driving", "Follow", "Parent only", "Structure only", "Ignore"}))
 		})
 
 		It("turns a label back into its class", func() {
@@ -79,7 +79,16 @@ var _ = Describe("Table classes", func() {
 			Expect(classFromLabel("nonsense")).To(Equal(ClassFollow))
 		})
 
+		It("knows which classes copy rows", func() {
+			for _, c := range []Class{ClassFull, ClassDriving, ClassFollow, ClassParent} {
+				Expect(c.CopiesRows()).To(BeTrue(), string(c))
+			}
+			Expect(ClassStructure.CopiesRows()).To(BeFalse())
+			Expect(ClassIgnore.CopiesRows()).To(BeFalse())
+		})
+
 		It("knows the valid classes", func() {
+			Expect(validClass(ClassStructure)).To(BeTrue())
 			Expect(validClass(ClassParent)).To(BeTrue())
 			Expect(validClass(Class("half"))).To(BeFalse())
 		})
@@ -121,6 +130,34 @@ var _ = Describe("The selection plan", func() {
 		x := shopSelector(10, map[string]Class{"products": ClassIgnore})
 		Expect(x.Tables).NotTo(HaveKey("products"))
 		Expect(edgeList(x.ignored)).To(ContainElement("order_lines → products"))
+	})
+
+	It("selects no rows for a Structure only table and follows nothing through it", func() {
+		x := shopSelector(10, map[string]Class{"products": ClassStructure})
+		Expect(x.Tables).NotTo(HaveKey("products"))
+		for _, e := range append(x.down, x.up...) {
+			Expect(e.Parent).NotTo(Equal("products"))
+			Expect(e.Child).NotTo(Equal("products"))
+		}
+		Expect(edgeList(x.ignored)).To(ContainElement("order_lines → products"))
+	})
+
+	It("says that a foreign key to a Structure only table is created NOT VALID", func() {
+		x := shopSelector(10, map[string]Class{"products": ClassStructure, "orders": ClassIgnore})
+		var toProducts, toOrders *Edge
+		for _, e := range x.ignored {
+			switch e.Parent {
+			case "products":
+				toProducts = e
+			case "orders":
+				toOrders = e
+			}
+		}
+		Expect(x.noParentNotice(toProducts, 12)).To(Equal("12 rows point to Structure only table products (foreign key order_lines_product_fk): " +
+			"copied unchanged; the foreign key is created NOT VALID (new rows are checked)"))
+		Expect(x.noParentNotice(toOrders, 3)).To(ContainSubstring("point to ignored table orders"))
+		vfk := &Edge{Virtual: true, Name: "v", Child: "order_lines", Parent: "products"}
+		Expect(x.noParentNotice(vfk, 1)).To(ContainSubstring("the reference will point to nothing"))
 	})
 
 	It("still needs the parents of a real foreign key that is not followed", func() {

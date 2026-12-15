@@ -22,7 +22,7 @@ func suggestMethod(cat *Catalog, pol *MaskPolicy, ci *ColInfo) (method string, c
 			method = ""
 		}
 	} else if t := cat.Tables[ci.Table]; t != nil && t.IsUnique([]string{ci.Column}) && canCollide[method] &&
-		(ci.Family == "text" || ci.Family == "number") {
+		!uniqueSafe(method, ci.Family) && (ci.Family == "text" || ci.Family == "number") {
 		// A UNIQUE column with a method that can make two values equal would
 		// make the Build fail: a one-to-one map keeps the values apart.
 		method = "key_map"
@@ -35,7 +35,7 @@ func suggestMethod(cat *Catalog, pol *MaskPolicy, ci *ColInfo) (method string, c
 	// the policy's catch-all (e.g. type4type), never on key columns
 	if fb := pol.FallbackMethod; fb != "" && !ci.Key {
 		if t := cat.Tables[ci.Table]; t != nil && t.IsUnique([]string{ci.Column}) && canCollide[fb] &&
-			(ci.Family == "text" || ci.Family == "number") {
+			!uniqueSafe(fb, ci.Family) && (ci.Family == "text" || ci.Family == "number") {
 			fb = "key_map"
 		}
 		for _, m := range MethodsFor(ci.Family, ci.Key, ci.NotNull) {

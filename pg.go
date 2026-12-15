@@ -976,7 +976,8 @@ func (q pgJSON) QueryJSON(ctx context.Context, sql string) ([]byte, error) {
 // With several schemas, src.Schema and tgtSchema list them in the same order;
 // every schema gets its own plan (references between the schemas are pointed
 // to the matching target schema) and the plans are merged.
-func ReadStructurePlan(ctx context.Context, src ConnSettings, version int, tgtSchema, owner string, ignored []string) (*StructurePlan, error) {
+// structOnly are the Structure only tables (created without rows).
+func ReadStructurePlan(ctx context.Context, src ConnSettings, version int, tgtSchema, owner string, ignored, structOnly []string) (*StructurePlan, error) {
 	srcs, tgts := src.SchemaList(), splitSchemas(tgtSchema)
 	if len(srcs) != len(tgts) {
 		return nil, fmt.Errorf("%d source schemas but %d target schemas", len(srcs), len(tgts))
@@ -990,15 +991,19 @@ func ReadStructurePlan(ctx context.Context, src ConnSettings, version int, tgtSc
 	for i, s := range srcs {
 		schemaMap[s] = tgts[i]
 	}
-	// ignored tables per schema ("schema.table" with several schemas)
-	ign := map[string][]string{}
-	for _, n := range ignored {
-		s, t := srcs[0], n
-		if len(srcs) > 1 {
-			s, t = splitID(n)
+	// ignored and Structure only tables per schema ("schema.table" with several schemas)
+	perSchema := func(names []string) map[string][]string {
+		out := map[string][]string{}
+		for _, n := range names {
+			s, t := srcs[0], n
+			if len(srcs) > 1 {
+				s, t = splitID(n)
+			}
+			out[s] = append(out[s], t)
 		}
-		ign[s] = append(ign[s], t)
+		return out
 	}
+	ign, str := perSchema(ignored), perSchema(structOnly)
 	var plans []*StructurePlan
 	for i, s := range srcs {
 		// With the source schema on the search_path, PostgreSQL writes references to
@@ -1006,7 +1011,7 @@ func ReadStructurePlan(ctx context.Context, src ConnSettings, version int, tgtSc
 		if _, err := conn.Exec(ctx, "SELECT set_config('search_path', $1, false)", quoteIdent(s)); err != nil {
 			return nil, err
 		}
-		p, err := BuildStructurePlanMulti(ctx, pgJSON{conn}, s, tgts[i], owner, ign[s], version, schemaMap, ign)
+		p, err := BuildStructurePlanMulti(ctx, pgJSON{conn}, s, tgts[i], owner, ign[s], version, schemaMap, ign, str)
 		if err != nil {
 			if len(srcs) > 1 {
 				err = fmt.Errorf("schema %s: %w", s, err)

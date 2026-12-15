@@ -56,6 +56,8 @@ type appUI struct {
 	cols                                  map[string]*ColInfo // masking: per "table.column"
 	maskEditing                           bool                // a change made in the Masking tab itself
 	maskPlanCache                         *Masker             // masking decisions for the tab (rebuilt after every change)
+	reachCache                            map[string]bool     // Unreached for the Tables tab (nil = work it out again)
+	reachDone                             bool
 	tabs                                  *container.AppTabs
 	calcCancel                            context.CancelFunc // set while Calculate runs
 	buildCancel                           context.CancelFunc // set while Build runs
@@ -251,6 +253,7 @@ func (u *appUI) setSource(c ConnSettings, info ServerInfo, cat *Catalog) {
 	} else {
 		// Same source again (e.g. reconnect): keep the user's choices, refresh the catalog.
 		u.graph = BuildGraph(cat, u.prof)
+		u.reachDone = false
 		u.sugg = Suggest(cat, u.graph)
 		choices := SuggestedChoices(cat, u.sugg)
 		for n, ch := range u.choices {
@@ -278,6 +281,7 @@ func (u *appUI) setSource(c ConnSettings, info ServerInfo, cat *Catalog) {
 func (u *appUI) relationshipsChanged() {
 	old := u.sugg
 	u.graph = BuildGraph(u.cat, u.prof)
+	u.reachDone = false
 	u.sugg = Suggest(u.cat, u.graph)
 	for n, ch := range u.choices {
 		if ch.Class == old[n].Class && ch.Class != ClassDriving {
@@ -339,6 +343,7 @@ func (u *appUI) loadProfile() {
 	u.profNew = !fromFile
 	u.profFileTime = fileModTime(path)
 	u.graph = BuildGraph(u.cat, p)
+	u.reachDone = false
 	u.sugg = Suggest(u.cat, u.graph)
 	u.seed.SetText("")
 
@@ -370,6 +375,7 @@ func (u *appUI) loadProfile() {
 
 func (u *appUI) markDirty() {
 	u.maskPlanCache = nil // rules, classes or virtual FKs may have changed
+	u.reachDone = false   // and which tables can get rows
 	if u.preview != nil {
 		u.preview.setStale() // any change makes the last calculation outdated
 	}

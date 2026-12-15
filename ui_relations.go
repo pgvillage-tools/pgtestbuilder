@@ -192,8 +192,9 @@ func (rv *relationsView) updateFK(id widget.ListItemID, o fyne.CanvasObject) {
 	check := objs[0].(*widget.Check)
 	check.OnChanged = nil
 	parentOnly := !external && u.classOf(fk.Child) == ClassParent
-	check.SetChecked(!external && !parentOnly && !u.doNotFollow()[fk.Name])
-	if external || parentOnly {
+	structOnly := !external && (u.classOf(fk.Child) == ClassStructure || u.classOf(fk.Parent) == ClassStructure)
+	check.SetChecked(!external && !parentOnly && !structOnly && !u.doNotFollow()[fk.Name])
+	if external || parentOnly || structOnly {
 		check.Disable()
 	} else {
 		check.Enable()
@@ -220,6 +221,13 @@ func (rv *relationsView) updateFK(id widget.ListItemID, o fyne.CanvasObject) {
 	}
 	if parentOnly {
 		notes = append(notes, "not followed (parent only)")
+	}
+	if structOnly {
+		if u.classOf(fk.Parent) == ClassStructure && u.classOf(fk.Child).CopiesRows() {
+			notes = append(notes, "not followed (Structure only): created NOT VALID")
+		} else {
+			notes = append(notes, "not followed (Structure only)")
+		}
 	}
 	if fk.Self() {
 		notes = append(notes, "self reference")
@@ -278,6 +286,9 @@ func (rv *relationsView) updateVFK(id widget.ListItemID, o fyne.CanvasObject) {
 	orph := orphanLabel(v.Orphans)
 	if u.classOf(v.Child) == ClassParent {
 		orph += "; not followed (parent only)"
+	}
+	if u.classOf(v.Child) == ClassStructure || u.classOf(v.Parent) == ClassStructure {
+		orph += "; not followed (Structure only)"
 	}
 	objs[3].(*widget.Label).SetText(orph)
 	count := "not counted"
@@ -552,7 +563,7 @@ func ignoredSugText(n int) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" %d suggestion(s) with an ignored table are not shown (that table is not copied); "+
+	return fmt.Sprintf(" %d suggestion(s) with a table without rows (Ignore or Structure only) are not shown; "+
 		"they come back when you give the table another class.", n)
 }
 

@@ -179,6 +179,9 @@ func (pv *previewView) refresh() {
 
 	sel, src := res.Totals()
 	text := fmt.Sprintf("Selected %s of ~%s rows (%s%%) in %d tables", fmtCount(sel), fmtCount(src), share(sel, src), len(res.Order))
+	if len(res.Structure) > 0 {
+		text += fmt.Sprintf(", %d structure only (%s)", len(res.Structure), namesText(res.Structure))
+	}
 	if len(res.Ignored) > 0 {
 		text += fmt.Sprintf(", %d ignored (%s)", len(res.Ignored), namesText(res.Ignored))
 	}

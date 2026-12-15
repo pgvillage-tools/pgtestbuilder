@@ -1,6 +1,6 @@
 # TODO – pgTestBuilder
 
-Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
+Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
 
 ## Open
 
@@ -8,17 +8,7 @@ Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    Log in with a client certificate instead of a password (sslmode, sslcert, sslkey,
    sslrootcert in the profile: only paths, no secrets).
 
-2. **Unique-safe `fake_company`** (optional)
-   UNIQUE columns with company names (e.g. `lease_companies.name`) now get `key_map`, which
-   gives format-preserving gibberish ("Cwmlsepdv Rrbmi G.X."). A unique-safe `fake_company`
-   would give realistic names there too.
-   Parked 2026-11-18. Options discussed: (A) a keyed code in the name ("Jansen Bouw 7C3E91
-   B.V.", needs a long code to be safe); (B, preferred) number only the duplicates within the
-   copied table with a window function, ordered by the original ("Jansen Bouw B.V.", "Jansen
-   Bouw 2 B.V."): realistic and guaranteed unique, but the same company can get another number
-   in another table. Open: A or B, number before or after the legal form.
-
-3. **Recurring ~100 ms delays** (found 2026-11-25 in Robert's log analysis, to investigate)
+2. **Recurring ~100 ms delays** (found 2026-11-25 in Robert's log analysis, to investigate)
    Almost every kind of statement has an average of 10-13 ms but a maximum of 94-104 ms (SELECT,
    INSERT, CREATE INDEX, ALTER TABLE, ANALYZE, CREATE FUNCTION). Such a uniform maximum suggests
    a delay outside the statements: network or server, e.g. TCP delayed acknowledgement (~100 ms
@@ -26,7 +16,7 @@ Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    192.168.178.140 (same spikes or not); count the ~100 ms statements in a detailed log; another
    server or a local connection for comparison. pgTestBuilder may not be the cause.
 
-4. **"Missing parent: set NULL" for real foreign keys** (idea 2026-11-26, to design)
+3. **"Missing parent: set NULL" for real foreign keys** (idea 2026-11-26, to design)
    Now every parent that a selected row points to is copied, because the foreign key is created
    in the target (e.g. Nibble: 96 parent companies via customers.parent_customer_id; Nibble mini:
    753 owners of addresses that selected rows point to). Idea: an option per real foreign key,
@@ -37,13 +27,156 @@ Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
    To decide: where to set it (Relationships tab per foreign key), multi-column keys (all
    columns NULL), and the interplay with masking of the same column.
 
-5. **Measure the temporary indexes at 1%** (from the 1.4.1 test)
+4. **Measure the temporary indexes at 1%** (from the 1.4.1 test)
    nibsec_10m, customers 1% driving, seed 22344566: Calculate without indexes, then with the 3
    proposed (sales_orders, purchase_order_lines, tickets); compare the "Down, round ..." steps
    and the index build time in the log analyser. Also check that the second window shows the
    exact share and "last Calculate: X s in these steps".
 
-6. **Masking tab: "Reset to suggestions" and "No masking for shown columns"** (design approved by
+5. **Tests with Ginkgo** (approved by Robert 2026-12-02, as in pgdemo and QNibbler; phase 1 built 2026-12-02 and
+   tested by Robert with the real Ginkgo (`ginkgo -r -v`): 2 suites passed)
+   Ginkgo v2.35.0 and Gomega v1.44.0 (Robert adds them with `go get`), a suite in package main
+   (`pgTestBuilder_suite_test.go`) and one for `internal/nibbler`; `go test ./...` or
+   `ginkgo -r -v`. Checked in the sandbox against a stand-in with the same API. Lessons from
+   pgdemo: no HaveKey / ContainElement on a large collection in a loop; no package-level name that
+   Ginkgo or Gomega also exports (checked: none of the 137 exported names of package main clashes).
+   - Phase 1, no database (all at once, Robert's choice): classify (class suggestion), vfk
+     (suggestions incl. no column to itself, validation), srcidx (2% rule, shares, index names),
+     mask (methods deterministic, Type4Type, BSN, IBAN, key-safe), policy (suggested rule, Reset),
+     profile (save/load, unknown class), logan (analyser on a sample log), nibbler.
+     Built: 10 files, 119 specs (115 in package main, 4 in internal/nibbler); all pass in the
+     sandbox against the stand-in, and three bugs put in on purpose (the self-column suggestion,
+     the 2% boundary, Parent only in the down steps) were each caught. For testability the
+     decision part of Reset / No masking moved into planMaskReset and planNoMasking
+     (`ui_maskbulk.go`, no change in behaviour). README section "Tests".
+   - Phase 2, with a database (right after phase 1): selection and Build against a real
+     PostgreSQL, skipped when no test database is set.
+
+6. **Masking tab: is "No masking..." still needed?** (Robert 2026-12-11, to decide after some runs)
+   Next to Set method (1.4.2). Keep / Not sensitive are documented decisions (audit: "Kept by the
+   DBA" with reason, "Marked not sensitive"); no rule is a gap (⚠ NOT masked, release check).
+   Options: (A) remove the button; (B) remove it, "— No rule (remove) —" as first item of Set
+   method. Also: Keep via Set method has no reason (empty in the audit); ask for one?
+
+
+7. **User report: a new driving table got 100%** (2026-12-15, waiting for the user's click path
+   with 1.4.3)
+   Checked in the code: no path gives a new driving table 100%; the default is 10%
+   (row: class to Driving without a percentage; Set class for shown tables: the field starts at
+   10; profile: invalid → 10; saving: only driving tables keep a percentage). Possible causes:
+   (1) the same table was Driving 100% earlier in the session, then another class, then Driving
+   again: the old percentage comes back (fix if so: always start at 10%); (2) 100 typed in the %
+   field of Set class for shown tables; (3) the Preview shows 100% selected while the setting is
+   10% (rows needed as parents are always added, "+ N required"). Asked for: where the 100%
+   showed, the class before Driving, the detailed log (every class change is logged).
+
+**Released: pgTestBuilder 1.4.3** (frozen 2026-12-11, `releases/pgTestBuilder/1.4.3/`, see
+`RELEASE-1.4.3.md`; 1.4.2 unchanged in `releases/pgTestBuilder/1.4.2/`). In it: unique-safe masking
+on UNIQUE columns, the counter option and fake_username. Checked in the sandbox against
+PostgreSQL 16; the counter tested by Robert in a Build. Also tested by Robert 2026-12-11 in the
+app: Fake username on a login column, the automatic numbering on a UNIQUE column without a counter
+and Type4Type one-to-one on a UNIQUE column ("they seem fine"): all done. Packages built by Robert 2026-12-11, SHA256SUMS over all 5 files
+(checked); the Linux program says "pgTestBuilder 1.4.3" (checked in the sandbox); sources in
+Robert's git.
+Build by Robert 2026-12-11 15:25 with 1.4.3 (nibsec_his, a column employees.login added by him):
+employees.login detected as username and masked with fake_username (28 rows); not UNIQUE in the
+source, so no numbering note. 0 NOT masked, Foreign keys NOT VALID "none".
+Then with real logins in four shapes (jjansen, jan.jansen, j.jansen, JJANSEN, plus the id): the
+target follows the shape of each original ("ekaya", "finn.gerritsen", "n.brouwer", "SHOEKSTRA"),
+surnames with a space joined ("ivanbeek", "s.vandijk"), the digits of the original not copied;
+all 28 different. Fake username tested in the app.
+Counter on employees.first_name (Robert): "Sander 01" ... "Priya 27", two digits for 27 rows, in a
+random order; Joost 14/15/16 and Johanna 17/18/19 kept apart by the counter. Seen in the same
+table: employee_number (E00024) and employee_code (pgdemo's code) are copied unmasked, not
+detected; that stays so (Robert: the DBA chooses wisely, see Decided not to build).
+
+- **Unique-safe masking on UNIQUE columns** (design agreed with Robert 2026-12-11, built and tested for 1.4.3;
+   was "Unique-safe fake_company", parked 2026-11-18)
+   Problem: on a single-column UNIQUE column a method that can give two rows the same value
+   makes the Build fail, so pgTestBuilder falls back to key_map (format-preserving but
+   unreadable: "Cwmlsepdv Rrbmi G.X.") or only warns. Seen with company names, person names,
+   logins and Type4Type. Plain Type4Type draws at random per value: duplicates come early (4
+   digits: 50% after ~120 rows; ABC-123: after ~5,000; 8 digits: after ~12,000).
+   Design:
+   - Names, company, address parts (fake_first_name, fake_last_name, fake_full_name,
+     fake_company, fake_street, fake_city, fake_address): number the duplicates within the
+     copied table. The first of each fake value stays, the next get a number, ordered by the
+     original value (row_number() OVER (PARTITION BY fake value ORDER BY original)), so the same
+     seed and data give the same result; generated names have no digits, so a numbered value
+     never meets a plain one. Company: before the legal form ("Jansen Bouw 2 B.V."); names and
+     address parts: " 2" at the end ("Jan Jansen 2"). Cost: a sort of the copied rows of that
+     table (noticeable only for millions of rows).
+   - New method fake_username for logins, with a new category username (column names username,
+     user_name, login, gebruikersnaam, account_name; added to existing policy files the way
+     earlier detectors were): from a fake first and last name in the shape of the original
+     (jjansen, jan.jansen, jansen.j); duplicates get digits attached ("jjansen2").
+   - Type4Type: on a UNIQUE column it switches by itself to its one-to-one form (ptb_fpe, as
+     key_map uses: digits stay digits, A-Z / a-z stay, other characters stay, same length): a
+     permutation within the format, so never a duplicate (the originals prove the format has
+     room enough; Robert: "the same format CAN hold an equal amount of data"). Rule and
+     suggestion stay Type4Type; status "masked: Type4Type (one-to-one: column is UNIQUE)".
+     Difference: letters with accents stay as they are in the one-to-one form.
+   - Stays as is: BSN, IBAN, national ID (key_map with their format, valid numbers); phone,
+     postcode, IP, partial (key_map, one-to-one, same format); key columns always key_map
+     (consistent across tables).
+   - Suggestions: UNIQUE name, company and login columns get their own method (unique-safe)
+     instead of key_map; existing profiles keep key_map until changed or Reset to suggestions.
+   - Not covered: composite UNIQUE keys and expression indexes (e.g. lower(name)).
+   - Proposed, to confirm when building: the number format above (space for names, attached
+     for usernames); column names like `user` or `account` do not count as login (often a
+     reference or a type).
+   - Specs for the SQL and the suggestion; checked against PostgreSQL before delivery.
+   Built 2026-12-11 for 1.4.3 (Robert: "lets build and test this first"; the proposals taken: a
+   space before the number for names, attached for logins; user / account are not logins).
+   `mask.go`: ptb_fake_username (jjansen, jan.jansen, j.jansen, jansen.j; capitals stay;
+   name@... → @example.invalid; other locales user_<hex>), ptb_nth (the numbering), the
+   unique-safe expressions in exprFor (numbered: row_number() OVER (PARTITION BY stem ORDER BY
+   original); Type4Type: ptb_fpe), notes "column is UNIQUE: equal values get a number" /
+   "one-to-one: column is UNIQUE" and the audit option "unique". `policy.go`: method
+   fake_username, category username, detector on exact names (first in the list; added in memory
+   to a policy file without it, with a line in the Log). `policydiff.go`: the suggestion keeps a
+   unique-safe method on a UNIQUE column. `build/VERSION` 1.4.3.
+   Found while testing: with a length limit (varchar(30)) two different long names could both
+   become "van der Heijden Installatie 2" after shortening; fixed by grouping on the stem (the
+   value cut to leave room for " 999999"): the first of a group keeps its value, the next get the
+   number before the legal form if it fits, else after the stem.
+   Checked in the sandbox (PostgreSQL 16, 5,000 suppliers, company_name varchar(30), username,
+   contact_name and code UNIQUE): all four unique (5,000 of 5,000), max 30 characters, the
+   same result on a second run, and all rows load into a table with the UNIQUE constraints.
+   43% of the company names got a number (the NL list has 12 trade words: a longer list in the
+   locale file would make that less). Specs: 5 new, 143 in all; a bug put in on purpose was
+   caught.
+   Counter option (Robert 2026-12-11: "add a counter to certain masking types"; his choices: keep
+   both, zero-padded to the expected rows, also in Set method): a rule option "counter": true
+   for the name, company, address and login methods. Every value gets a number at the same
+   place as the numbering ("Jansen Bouw 0042 B.V.", "Jan Jansen 0042", "jjansen0042"),
+   zero-padded to the digits of the number of copied rows, in a random order fixed by the Build
+   key (not the order of the originals, which would tell their sort order); also on columns that
+   are not UNIQUE (composite keys, lower(name), a test that looks up by name). It wins over the
+   numbering. Method window: checkbox "Add a counter (every value unique)" (only for those
+   methods); the Method button shows "+ counter"; Set method has the same checkbox; note
+   "counter: every value unique", audit option "counter". Checked in the sandbox (PostgreSQL 16,
+   5,000 rows): company_name varchar(30) and city (not UNIQUE) both 5,000 of 5,000 unique, 4
+   digits, max 30 characters. Specs: 3 new, 146 in all; a bug put in on purpose was caught.
+   Robert's first look 2026-12-11 (customers.name + counter): the Status showed a ⚠ before the
+   (informative) counter note and "Fake company name + counter" did not fit in the Method
+   column. Fixed: notes about uniqueness and the counter no longer get ⚠ (infoNote; other notes
+   still do); Method column 200 → 250 (Detected 340 → 300). Spec added (147 in all).
+   Tested by Robert 2026-12-11 (nibsec_his → ni_nibsec_his, customers.name Fake company name +
+   counter, 15 customers copied): "Vermeulen Handel 01 V.O.F." ... "Vermeulen Techniek 15
+   V.O.F.": two digits for 15 rows, before the legal form, in a random order (not that of id
+   or the originals), all unique; "Vermeulen Techniek" twice (14 and 15) kept apart by the
+   counter.
+
+**Released: pgTestBuilder 1.4.2** (frozen 2026-12-11, `releases/pgTestBuilder/1.4.2/`, see
+`RELEASE-1.4.2.md`; 1.4.1 unchanged in `releases/pgTestBuilder/1.4.1/`). In it (tested by Robert,
+except the virtual FK fix, which is covered by a spec). Packages built by Robert 2026-12-11, SHA256SUMS
+over all 5 files (checked); the Linux program says "pgTestBuilder 1.4.2" (checked in the sandbox);
+sources in Robert's git. Contents: Set method / Reset to suggestions / No masking on the Masking tab, the class Structure
+only, the reachability check, the Structure SQL window fixed for large schemas, no virtual FK
+suggestion of a column to itself, and the Ginkgo tests (phase 1, 138 specs). The items:
+
+- **Masking tab: "Reset to suggestions" and "No masking for shown columns"** (design approved by
    Robert 2026-12-01, built 2026-12-01 for 1.4.2 in `ui_maskbulk.go`, tested by Robert 2026-12-01: both buttons work; `build/VERSION` is
    1.4.2)
    Robert's questions: a bulk button like *Set class for shown tables...* on the Tables tab; and
@@ -68,33 +201,109 @@ Status of 2026-11-27. pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
      their whole key group is no longer masked. [Cancel] [Remove masking]". When none looks
      sensitive, a short confirmation. The audit report and the release check still show those
      columns as copied unmasked.
-   - Not built: one method for many columns at once (makes little sense, e.g. fake postcode on
-     every column); setting a method stays per column.
+   - Not built at first: one method for many columns at once (makes little sense, e.g. fake
+     postcode on every column). Reversed 2026-12-11 after a real case, see item 10.
 
-7. **Virtual FK suggestion pointing a column to itself** (found by Robert 2026-12-01, fixed for
+- **Virtual FK suggestion pointing a column to itself** (found by Robert 2026-12-01, fixed for
    1.4.2 in `vfk.go`, to test): `employees(employee_code) -> employees(employee_code)` was
    suggested, because `employee_code` ends in `_code` and is a unique key of `employees` itself.
    Now a column that is its own table's unique key is not suggested; real self references
    (`employees.manager_employee_id -> employees.id`) still are. Checked in the sandbox.
 
-8. **Tests with Ginkgo** (approved by Robert 2026-12-02, as in pgdemo and QNibbler; phase 1 built 2026-12-02 and
-   tested by Robert with the real Ginkgo (`ginkgo -r -v`): 2 suites passed)
-   Ginkgo v2.35.0 and Gomega v1.44.0 (Robert adds them with `go get`), a suite in package main
-   (`pgTestBuilder_suite_test.go`) and one for `internal/nibbler`; `go test ./...` or
-   `ginkgo -r -v`. Checked in the sandbox against a stand-in with the same API. Lessons from
-   pgdemo: no HaveKey / ContainElement on a large collection in a loop; no package-level name that
-   Ginkgo or Gomega also exports (checked: none of the 137 exported names of package main clashes).
-   - Phase 1, no database (all at once, Robert's choice): classify (class suggestion), vfk
-     (suggestions incl. no column to itself, validation), srcidx (2% rule, shares, index names),
-     mask (methods deterministic, Type4Type, BSN, IBAN, key-safe), policy (suggested rule, Reset),
-     profile (save/load, unknown class), logan (analyser on a sample log), nibbler.
-     Built: 10 files, 119 specs (115 in package main, 4 in internal/nibbler); all pass in the
-     sandbox against the stand-in, and three bugs put in on purpose (the self-column suggestion,
-     the 2% boundary, Parent only in the down steps) were each caught. For testability the
-     decision part of Reset / No masking moved into planMaskReset and planNoMasking
-     (`ui_maskbulk.go`, no change in behaviour). README section "Tests".
-   - Phase 2, with a database (right after phase 1): selection and Build against a real
-     PostgreSQL, skipped when no test database is set.
+- **Structure SQL window froze on a large schema** (found by Robert 2026-12-10 on Windows, krdba:
+   824 functions, 1569 grants, ...; fixed for 1.4.2 in `ui_build.go`, to test)
+   The whole script went into one editable text box, which lays out all its text before it can
+   draw: the window stopped responding. Now up to 3,000 lines / 200 KB the text box as before;
+   larger scripts in a list that only draws the lines in view ("N lines (X MB): shown read-only;
+   Copy to clipboard or Save as... gives the whole script"). The warnings ("function ...: check
+   the body") also in such a list. Compiles for Windows, macOS and Linux; the specs still pass.
+   Tested by Robert 2026-12-11 on Windows (krdba): fine.
+
+- **Masking tab: "Set method for shown columns..."** (Robert 2026-12-11: the first customer has
+   one lock column in all 128 tables; built 2026-12-11 for 1.4.2 in `ui_maskbulk.go`, to test)
+   A third bulk button next to Reset and No masking, on the shown columns (filter plus *Only
+   sensitive-looking*, tables without rows left out). The list offers every method that fits at
+   least one shown column with the count ("Not sensitive (fits 128 of 128)"); the key methods
+   (key_map, key_hash) are left out (they change whole key groups, they stay per column).
+   Columns the method does not fit are skipped and named (key column, type, NOT NULL); the
+   confirmation gives the counts (changed, overwritten, already so, skipped) and warns for Keep /
+   Not sensitive (copied unmasked). The policy's options are used when the method is the one of
+   the column's category; JSON columns get the method without paths.
+   Tested by Robert 2026-12-11 (filter "name": 9 columns → Fake last name). Layout of the
+   Masking tab tidied the same day (too narrow and cluttered): row 1 policy, locale, Reload
+   policy, New locale; row 2 the filter at full width with Only sensitive; row 3 Detect, Apply
+   suggestions, Preview and, on the right, "Shown columns:" Set method..., Reset to
+   suggestions..., No masking... (shorter names; the confirmations still say "shown columns").
+   New layout checked by Robert 2026-12-11 on the Mac (nibsec_mdm): done.
+   Open question (Robert 2026-12-11, left as is for now, to decide after some runs): is "No
+   masking..." still needed next to Set method? Keep / Not sensitive are documented decisions
+   (audit: "Kept by the DBA" with reason, "Marked not sensitive"); no rule is a gap (⚠ NOT
+   masked, release check). Options: (A) remove the button; (B) remove it, "— No rule (remove) —"
+   as first item of Set method. Also: Keep via Set method has no reason (empty in the audit);
+   ask for one?
+
+- **Table class "Structure only"** (Robert 2026-12-11, his name "DDL only", window name
+   "Structure only"; design approved: foreign keys to it NOT VALID, between Parent only and
+   Ignore; built 2026-12-11 for 1.4.2, to test)
+   The table is created in the target with its whole structure, without rows. Selection: no
+   rows, nothing followed through it (like Ignore). Structure plan: its own foreign keys as
+   usual; foreign keys from tables with rows to it get NOT VALID (existing rows not checked, new
+   rows are), with a skip reason so a failure is a warning (NOT VALID on a partitioned table
+   before PostgreSQL 18; NOT ENFORCED keys left as they are); counted as "foreign key (NOT
+   VALID)" in the plan summary. Sequences keep the source value. Masking, Detect and the virtual
+   FK suggestions skip it (as Ignore). Preview: "N structure only (...)" in the summary, and per
+   child table "N rows point to Structure only table X (foreign key F): copied unchanged; the
+   foreign key is created NOT VALID (new rows are checked)". Relationships tab: its keys
+   "not followed (Structure only)" (" : created NOT VALID" for those to it). Tables tab summary
+   counts it; audit report "structure only (no rows)"; profile and command line as the other
+   classes (`ReadStructurePlan` and the command line's build get the list).
+   Specs: 130 in all (classify, ddl_test.go, mask); three bugs put in on purpose were caught.
+   Run by Robert 2026-12-11 with the real Ginkgo (`ginkgo -r -v`): 126 + 4 specs passed.
+   Tested by Robert 2026-12-11 (nibsec_his → ni_nibsec_his, 5 his_ tables Structure only): Build
+   8 s, the his_ tables "structure only (no rows)" with 0 rows, their columns not masked and no
+   false warning (0 NOT masked). Gap found: the audit report did not name the NOT VALID foreign
+   keys (promised in the design). Added the same day: row "Foreign keys NOT VALID" in the Build
+   details (text, Markdown, PDF, JSON `not_valid_foreign_keys`, template `{{not_valid_fks}}`):
+   "none", or the keys created NOT VALID and those that failed (a Build warning). Spec added
+   (131 in all).
+   Checked by Robert 2026-12-11 10:51 (same schema, Detect run): the row shows "none", correct
+   (the his_ tables only point to the originals). A case with keys (e.g. products Structure
+   only) is not needed (Robert): a parent with copied children as Structure only is the DBA's
+   deliberate choice; pgTestBuilder does its best and the NOT VALID keys are the documented
+   result (Preview, Relationships tab, audit report; covered by the specs).
+   Note 2026-12-11: the sandbox was reset; the stand-ins for Fyne, pgx, Ginkgo and Gomega were
+   rebuilt and the stick sources compiled and all specs passed before the changes.
+
+- **Reachability check on the Tables tab** (Robert 2026-12-11: "does it make sense to
+   re-evaluate after a table has been marked as driving?"; for 1.4.2, approved and built)
+   The suggestion depends only on the structure and does not change when a table becomes
+   Driving. But whether a Follow table gets rows depends on the driving tables: today that is
+   only seen after Calculate ("no rows selected: ... not reached from a driving table"), which
+   takes minutes on a large schema. It can be worked out at once from the relationships alone,
+   the same way the selection walks them:
+   - rows start in the driving tables (and Full tables: all rows);
+   - down: from a driving table or a table reached downward, into its Follow children (never
+     from a Full parent, never into Full, Driving, Parent only, Structure only or Ignore);
+   - up: from every table with rows to its parents (rows reached upward are not followed down,
+     but their parents are);
+   - after every class change and relationship change (no database needed).
+   A Follow or Parent only table that is not reached gets a note in "Suggested because":
+   "⚠ not reached from a driving table: will get 0 rows (Full, Driving, Structure only or
+   Ignore?)"; the summary line counts them ("... · 7 not reached"). Example (shop schema,
+   customers driving): audit_log and customer_notes (no foreign key) flagged; products not (a
+   parent of order_lines).
+   Built 2026-12-11 for 1.4.2 (`reach.go`, `ui_tables.go`, `ui.go`; Robert: "build it"), to
+   test: Unreached() plans the selection (NewSelector, no database) and walks x.down from the
+   driving tables, then x.up from every table with rows (incl. foreign keys that are not
+   followed, virtual FKs); worked out again after every change (markDirty, new graph). Tables
+   tab: the note leads "Suggested because"; the summary line under "Driving: ..." says "⚠ N
+   Follow / Parent only tables not reached ... (filter "⚠ Not reached")"; the class filter has
+   a new choice "⚠ Not reached" (then Set class for shown tables gives them a class at once).
+   Nothing is said before a driving table is chosen. Specs: reach_test.go (7), 138 in all; a
+   bug put in on purpose (no up pass) was caught.
+   Tested by Robert 2026-12-11 on nibsec_his (customers 10%): 10 not reached, exactly the 10
+   Follow tables with 0 rows in the Build of 10:46. The Class column was widened (115 → 150)
+   so "Structure only" fits.
 
 **Released: pgTestBuilder 1.4.1** (frozen 2026-11-27, `releases/pgTestBuilder/1.4.1/`, see
 `RELEASE-1.4.1.md`; 1.4.0 unchanged in `releases/pgTestBuilder/1.4.0/`). Packages built by Robert
@@ -533,6 +742,15 @@ after the freeze go into 1.2.1 or 1.3.0. Contents of 1.2.0:
   the first report copied them from the package and the PDF showed the logo, tested by Robert.
 
 ## Decided not to build
+
+- Detecting personnel numbers and similar codes (employee_number, employee_code) automatically,
+  discussed 2026-12-11: they stay as they are unless the DBA gives them a rule (e.g. Type4Type,
+  one-to-one on a UNIQUE column); the DBA is responsible for choosing wisely.
+
+- Extra resets on the Tables tab ("Reset shown tables to suggestion", "Back to saved"), discussed
+  2026-12-11 after Robert set many tables to Ignore by mistake: *Reset to suggestion* (Profile
+  row: all table classes and percentages back to the tool's suggestion, not the saved profile)
+  is enough; to go back to the last Save, close without saving and open again.
 
 - Following the rows below selected rows: good driving-table settings cover it (user knowledge).
 - Reusing the source password for the target: entering it twice is a useful reminder that

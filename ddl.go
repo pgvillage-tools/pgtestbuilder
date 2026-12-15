@@ -293,6 +293,8 @@ type planner struct {
 	ignoredList []string
 	others      map[string]string          // the other selected source schemas -> their target
 	othersIgn   map[string]map[string]bool // their ignored tables
+	structOnly  map[string]bool            // Structure only tables (created without rows)
+	othersStr   map[string]map[string]bool // their Structure only tables
 	err         error
 	p           *StructurePlan
 }
@@ -318,6 +320,73 @@ func firstLine(s string) string {
 	return s
 }
 
+// toStructureOnly: a foreign key of child (a table with rows) points to a
+// Structure only table of this or another selected schema.
+func (pl *planner) toStructureOnly(child string, refSchema, refTable *string) bool {
+	if pl.structOnly[child] || refSchema == nil || refTable == nil {
+		return false // a Structure only child has no rows: nothing to check
+	}
+	if *refSchema == pl.src {
+		return pl.structOnly[*refTable]
+	}
+	return pl.othersStr[*refSchema][*refTable]
+}
+
+// notValidSkip marks the foreign keys that point to a Structure only table.
+const notValidSkip = "points to a Structure only table; created NOT VALID"
+
+// NotValidAudit: the audit report row "Foreign keys NOT VALID": the foreign
+// keys created NOT VALID because they point to a Structure only table, and
+// those that failed (a warning of the Build, e.g. a partitioned table before
+// PostgreSQL 18). "none" when there are none.
+func NotValidAudit(plan *StructurePlan, rep *BuildReport) string {
+	if plan == nil {
+		return "none"
+	}
+	var made, failed []string
+	for _, st := range plan.Post {
+		if st.Skip != notValidSkip {
+			continue
+		}
+		lost := false
+		if rep != nil {
+			for _, w := range rep.Warnings {
+				if strings.HasPrefix(w, st.Kind+" "+st.Name+" skipped") {
+					lost = true
+				}
+			}
+		}
+		if lost {
+			failed = append(failed, st.Name)
+		} else {
+			made = append(made, st.Name)
+		}
+	}
+	if len(made)+len(failed) == 0 {
+		return "none"
+	}
+	var parts []string
+	if len(made) > 0 {
+		parts = append(parts, fmt.Sprintf("%d created NOT VALID (they point to Structure only tables; the copied rows are not checked, new rows are): %s",
+			len(made), strings.Join(made, ", ")))
+	}
+	if len(failed) > 0 {
+		parts = append(parts, fmt.Sprintf("%d could not be created NOT VALID and are missing: %s", len(failed), strings.Join(failed, ", ")))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// notValidFK adds NOT VALID to an ADD CONSTRAINT ... FOREIGN KEY statement,
+// unless the definition already has it or is NOT ENFORCED (PostgreSQL 18: such a
+// key is never checked, NOT VALID does not apply).
+func notValidFK(sql, def string) string {
+	d := strings.ToUpper(def)
+	if strings.Contains(d, "NOT VALID") || strings.Contains(d, "NOT ENFORCED") {
+		return sql
+	}
+	return sql + " NOT VALID"
+}
+
 // T returns the qualified target name of an object.
 func (pl *planner) T(name string) string { return quoteIdent(pl.tgt) + "." + quoteIdent(name) }
 
@@ -330,17 +399,20 @@ func (pl *planner) add(list *[]Step, kind, name, sql string) *Step {
 // BuildStructurePlan reads the source schema and generates the DDL for the target.
 // ignored are the tables that are not copied; owner gets all objects.
 func BuildStructurePlan(ctx context.Context, q JSONQuerier, src, tgt, owner string, ignored []string, version int) (*StructurePlan, error) {
-	return BuildStructurePlanMulti(ctx, q, src, tgt, owner, ignored, version, nil, nil)
+	return BuildStructurePlanMulti(ctx, q, src, tgt, owner, ignored, version, nil, nil, nil)
 }
 
 // BuildStructurePlanMulti is BuildStructurePlan for one schema of a set:
 // schemaMap gives the target of every selected source schema and ignoredBy
 // their ignored tables, so references to the other schemas (foreign keys,
-// views, defaults, function bodies) point to their targets.
+// views, defaults, function bodies) point to their targets. structBy gives the
+// Structure only tables per schema: they are created without rows, and the
+// foreign keys that point to them from tables with rows are created NOT VALID.
 func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner string, ignored []string, version int,
-	schemaMap map[string]string, ignoredBy map[string][]string) (*StructurePlan, error) {
+	schemaMap map[string]string, ignoredBy, structBy map[string][]string) (*StructurePlan, error) {
 	pl := &planner{ctx: ctx, q: q, src: src, tgt: tgt, ignored: map[string]bool{}, ignoredList: ignored,
 		others: map[string]string{}, othersIgn: map[string]map[string]bool{},
+		structOnly: map[string]bool{}, othersStr: map[string]map[string]bool{},
 		p: &StructurePlan{Src: src, Tgt: tgt, Owner: owner, Pairs: []SchemaPair{{src, tgt}}, Counts: map[string]int{}}}
 	for s, t := range schemaMap {
 		if s == src {
@@ -351,6 +423,13 @@ func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner
 		for _, n := range ignoredBy[s] {
 			pl.othersIgn[s][n] = true
 		}
+		pl.othersStr[s] = map[string]bool{}
+		for _, n := range structBy[s] {
+			pl.othersStr[s][n] = true
+		}
+	}
+	for _, n := range structBy[src] {
+		pl.structOnly[n] = true
 	}
 	for _, n := range ignored {
 		pl.ignored[n] = true
@@ -612,6 +691,15 @@ func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner
 			}
 			if c.RefSchema != nil && c.RefTable != nil && pl.othersIgn[*c.RefSchema][*c.RefTable] {
 				continue // points to an ignored table in another selected schema
+			}
+			if pl.toStructureOnly(c.TableName, c.RefSchema, c.RefTable) {
+				// The rows of the child are copied, its parents are not: the existing
+				// rows are not checked, new rows are (a failure is only a warning, e.g.
+				// NOT VALID on a partitioned table before PostgreSQL 18).
+				fks = append(fks, Step{Kind: "foreign key", Name: c.Name, SQL: notValidFK(sql, c.Def),
+					Skip: notValidSkip})
+				p.Counts["foreign key (NOT VALID)"]++
+				continue
 			}
 			fks = append(fks, Step{Kind: "foreign key", Name: c.Name, SQL: sql})
 			p.Counts["foreign key"]++

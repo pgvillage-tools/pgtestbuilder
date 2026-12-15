@@ -14,11 +14,12 @@ import (
 )
 
 // Column widths of the Tables tab; the last column (reason) takes the rest.
-var tableColWidths = []float32{22, 220, 90, 40, 40, 115, 70, 0}
+var tableColWidths = []float32{22, 220, 90, 40, 40, 150, 70, 0} // Class: room for "Structure only"
 
 const (
 	filterAll        = "All tables"
 	filterCandidates = "★ Candidates"
+	filterUnreached  = "⚠ Not reached"
 	sortSuggestion   = "★ first"
 	sortName         = "Name"
 	sortRows         = "Rows"
@@ -48,7 +49,7 @@ func newTablesView(u *appUI) *tablesView {
 		}
 	}
 
-	filters := []string{filterAll, filterCandidates}
+	filters := []string{filterAll, filterCandidates, filterUnreached}
 	filters = append(filters, classLabels()...)
 	// Callbacks are connected after the list exists: SetSelected already calls them.
 	tv.classFilter = widget.NewSelect(filters, nil)
@@ -142,7 +143,25 @@ func (tv *tablesView) updateRow(id widget.ListItemID, o fyne.CanvasObject) {
 	if ch.Class != s.Class && !(s.Candidate && ch.Class == ClassDriving) {
 		reason = "changed by you (suggested: " + s.Class.Label() + ") · " + reason
 	}
+	if u.unreached()[n] {
+		reason = unreachedNote + " · " + reason
+	}
 	objs[7].(*widget.Label).SetText(reason)
+}
+
+// unreachedNote leads the reason of a table that will get no rows.
+const unreachedNote = "⚠ not reached from a driving table: will get 0 rows (Full, Driving, Structure only or Ignore?)"
+
+// unreached: the tables no selected row can reach with the current classes
+// (worked out again after every change, see markDirty).
+func (u *appUI) unreached() map[string]bool {
+	if !u.reachDone {
+		u.reachCache, u.reachDone = nil, true
+		if u.cat != nil && u.graph != nil && u.choices != nil {
+			u.reachCache = Unreached(u.cat, u.graph, u.choices)
+		}
+	}
+	return u.reachCache
 }
 
 func (tv *tablesView) setClass(name string, c Class) {
@@ -151,8 +170,8 @@ func (tv *tablesView) setClass(name string, c Class) {
 		return
 	}
 	dlogf("action", name, "class %s -> %s", ch.Class, c)
-	if ch.Class == ClassIgnore && tv.u.prof != nil && tv.u.prof.DetectedAt != nil {
-		tv.u.log("Table " + name + " is copied now: run Detect again to check its content (ignored tables are not sampled)")
+	if !ch.Class.CopiesRows() && c.CopiesRows() && tv.u.prof != nil && tv.u.prof.DetectedAt != nil {
+		tv.u.log("Table " + name + " is copied now: run Detect again to check its content (tables without rows are not sampled)")
 	}
 	ch.Class = c
 	if c == ClassDriving && ch.Percent == 0 {
@@ -195,6 +214,10 @@ func (tv *tablesView) rebuild() {
 		case filterAll, "":
 		case filterCandidates:
 			if !u.sugg[n].Candidate {
+				continue
+			}
+		case filterUnreached:
+			if !u.unreached()[n] {
 				continue
 			}
 		default:
@@ -248,11 +271,14 @@ func (tv *tablesView) updateSummary() {
 			driving = append(driving, fmt.Sprintf("%s %s%%", n, fmtPercent(ch.Percent)))
 		}
 	}
-	text := fmt.Sprintf("%d tables:  %d Full · %d Driving · %d Follow · %d Parent only · %d Ignore   (%d ★ candidates, small = up to %s rows)",
-		len(u.cat.Names), count[ClassFull], count[ClassDriving], count[ClassFollow], count[ClassParent], count[ClassIgnore],
+	text := fmt.Sprintf("%d tables:  %d Full · %d Driving · %d Follow · %d Parent only · %d Structure only · %d Ignore   (%d ★ candidates, small = up to %s rows)",
+		len(u.cat.Names), count[ClassFull], count[ClassDriving], count[ClassFollow], count[ClassParent], count[ClassStructure], count[ClassIgnore],
 		cand, fmtCount(SmallLimit(u.cat)))
 	if len(driving) > 0 {
 		text += "\nDriving: " + strings.Join(driving, ", ")
+		if n := len(u.unreached()); n > 0 {
+			text += fmt.Sprintf("   ·   ⚠ %d Follow / Parent only tables not reached from a driving table: 0 rows (filter \"%s\")", n, filterUnreached)
+		}
 	} else {
 		text += "\nNo driving table chosen yet: pick one or more ★ candidates and set Class to Driving."
 	}
@@ -389,7 +415,7 @@ func (tv *tablesView) setClassShown() {
 			if ch.Class == c && (c != ClassDriving || ch.Percent == p) {
 				continue
 			}
-			if ch.Class == ClassIgnore && c != ClassIgnore {
+			if !ch.Class.CopiesRows() && c.CopiesRows() {
 				unignored++
 			}
 			ch.Class = c
@@ -404,7 +430,7 @@ func (tv *tablesView) setClassShown() {
 		}
 		u.log(fmt.Sprintf("Class %s set for %d of %d tables (%s)", label, changed, len(names), what))
 		if unignored > 0 && u.prof != nil && u.prof.DetectedAt != nil {
-			u.log(fmt.Sprintf("%d of them were ignored and are copied now: run Detect again to check their content", unignored))
+			u.log(fmt.Sprintf("%d of them had no rows (Ignore or Structure only) and are copied now: run Detect again to check their content", unignored))
 		}
 		if changed > 0 {
 			u.markDirty()

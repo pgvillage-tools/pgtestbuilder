@@ -49,11 +49,21 @@ type MaskPolicy struct {
 	ContentDetectors []ContentDetector       `json:"content_detectors"`
 	Dictionaries     map[string][]string     `json:"dictionaries"`
 
-	Path    string `json:"-"` // where it was loaded from
-	Created bool   `json:"-"` // written just now with the built-in defaults (first run)
+	Path     string   `json:"-"` // where it was loaded from
+	Extended []string `json:"-"` // detectors of a later version added in memory (see LoadPolicy)
+	Created  bool     `json:"-"` // written just now with the built-in defaults (first run)
 	// Locales: the locale files next to the policy folder (locales/), read
 	// together with the policy; nil = the built-in NL, DE and UK.
 	Locales *LocaleSet `json:"-"`
+}
+
+// usernameDetector (1.4.3): logins, by exact column names only, so login_ip,
+// last_login or user_id stay what they are. A policy file without a username
+// detector gets it when loaded (see LoadPolicy).
+var usernameDetector = NameDetector{
+	Pattern:  `^(username|user_?name|login|login_?name|loginnaam|gebruikersnaam|account_?name|benutzername|nom_?d_?utilisateur)$`,
+	Types:    "text",
+	Category: "username",
 }
 
 // Detectors added after the first version (policy extension 2026-11): see
@@ -163,8 +173,10 @@ func DefaultPolicy() *MaskPolicy {
 			"national_id":   {Method: "fake_national_id"},
 			"address":       {Method: "fake_address"},
 			"company_name":  {Method: "fake_company"},
+			"username":      {Method: "fake_username"},
 		},
 		NameDetectors: []NameDetector{
+			usernameDetector,
 			{Pattern: w(`e_?mail|e_?mail_?(adres|address)|mail_?(adres|address)|emailadres`), Category: "email"},
 			{Pattern: w(intlEmail), Category: "email"},
 			{Pattern: w(`first_?name|fname|given_?name|voornaam|voornamen|roepnaam|initials|voorletters`), Category: "first_name"},
@@ -323,6 +335,18 @@ func LoadPolicy(dir, name string) (*MaskPolicy, error) {
 			p.Categories[cat] = r
 		}
 	}
+	// Detectors of a later version that the file does not have yet: added in
+	// memory (first, as in the defaults), the file itself is not changed.
+	hasUser := false
+	for _, d := range p.NameDetectors {
+		if d.Category == "username" {
+			hasUser = true
+		}
+	}
+	if !hasUser {
+		p.NameDetectors = append([]NameDetector{usernameDetector}, p.NameDetectors...)
+		p.Extended = append(p.Extended, "name detector for logins (category username, method fake_username; new in 1.4.3)")
+	}
 	p.Path = path
 	if err := p.compile(); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
@@ -369,6 +393,7 @@ var maskMethods = []MethodInfo{
 	{Name: "fake_city", Label: "Fake city", Types: []string{"text"}},
 	{Name: "fake_address", Label: "Fake address", Types: []string{"text"}},
 	{Name: "fake_company", Label: "Fake company name", Types: []string{"text"}},
+	{Name: "fake_username", Label: "Fake username (login)", Types: []string{"text"}},
 	{Name: "fake_iban", Label: "Fake IBAN", Types: []string{"text"}},
 	{Name: "fake_bsn", Label: "Fake BSN", Types: []string{"text", "number"}},
 	{Name: "fake_national_id", Label: "Fake national ID (BSN / rijksregisternr / Steuer-ID / NI number)", Types: []string{"text", "number"}},

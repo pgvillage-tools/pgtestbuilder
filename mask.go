@@ -201,7 +201,11 @@ func NewMasker(cat *Catalog, cols map[string]*ColInfo, prof *Profile, pol *MaskP
 			if r.Reason != "" && r.Method != "keep" {
 				mc.Note = strings.TrimPrefix(mc.Note+"; "+r.Reason, "; ") // e.g. the policy's fallback
 			}
-			if unique && canCollide[r.Method] {
+			if optBool(r.Options, "counter") && counterAllowed(r.Method, ci.Family) {
+				mc.Note = strings.TrimPrefix(mc.Note+"; counter: every value unique", "; ")
+			} else if n := uniqueNote(r.Method, ci.Family); unique && n != "" {
+				mc.Note = strings.TrimPrefix(mc.Note+"; "+n, "; ")
+			} else if unique && canCollide[r.Method] {
 				note := "column is UNIQUE and " + mi.Label + " can produce duplicates: the Build fails and rolls back if one occurs"
 				mc.Note = strings.TrimPrefix(mc.Note+"; "+note, "; ")
 			}
@@ -234,6 +238,15 @@ func NewMasker(cat *Catalog, cols map[string]*ColInfo, prof *Profile, pol *MaskP
 // effectiveOptions gives the options of a (non-key) method as they are applied,
 // with the defaults filled in (the same defaults as in exprFor).
 func effectiveOptions(method string, o map[string]any, family, typ string, unique bool) map[string]any {
+	if optBool(o, "counter") && counterAllowed(method, family) {
+		return map[string]any{"counter": "every value, zero-padded, in a random order"}
+	}
+	if unique && uniqueSafe(method, family) {
+		if method == "type4type" {
+			return map[string]any{"unique": "one-to-one"}
+		}
+		return map[string]any{"unique": "equal values numbered"}
+	}
 	switch method {
 	case "fake_email":
 		n := 6
@@ -580,11 +593,37 @@ func localeFromExpr(column, def string, set *LocaleSet) string {
 	return b.String()
 }
 
+// numberedKind: methods that are unique-safe on a UNIQUE text column by numbering
+// equal masked values (1.4.3), and where the number goes (ptb_nth).
+var numberedKind = map[string]string{
+	"fake_first_name": "name", "fake_last_name": "name", "fake_full_name": "name",
+	"fake_street": "name", "fake_city": "name", "fake_address": "name",
+	"fake_company": "company", "fake_username": "login",
+}
+
+// uniqueSafe: on a UNIQUE column of this family the method gives no duplicates
+// (numbered, or Type4Type in its one-to-one form), so it is kept there.
+func uniqueSafe(method, family string) bool {
+	return family == "text" && (numberedKind[method] != "" || method == "type4type")
+}
+
+// uniqueNote: how a unique-safe method keeps a UNIQUE column unique ("" = not).
+func uniqueNote(method, family string) string {
+	switch {
+	case !uniqueSafe(method, family):
+		return ""
+	case method == "type4type":
+		return "one-to-one: column is UNIQUE"
+	default:
+		return "column is UNIQUE: equal values get a number"
+	}
+}
+
 // canCollide: methods that can map different values to the same output.
 var canCollide = map[string]bool{
 	"fake_first_name": true, "fake_last_name": true, "fake_full_name": true, "fake_phone": true,
 	"fake_street": true, "fake_house_number": true, "fake_postcode": true, "fake_city": true,
-	"fake_address": true, "fake_company": true, "fake_iban": true, "fake_bsn": true, "fake_ip": true, "partial": true,
+	"fake_address": true, "fake_company": true, "fake_username": true, "fake_iban": true, "fake_bsn": true, "fake_ip": true, "partial": true,
 	"fake_national_id": true, "null": true, "fixed": true, "noise": true, "date_shift": true, "date_truncate": true,
 	"type4type": true,
 }
@@ -721,6 +760,39 @@ func optInt(o map[string]any, name string, def int) int {
 	return int(math.Round(optFloat(o, name, float64(def))))
 }
 
+// optBool: an option that is true (JSON true, or the text "true").
+func optBool(o map[string]any, name string) bool {
+	switch v := o[name].(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true"
+	}
+	return false
+}
+
+// counterAllowed: the method can get a counter (option "counter").
+func counterAllowed(method, family string) bool {
+	return (family == "text" || family == "") && numberedKind[method] != ""
+}
+
+// withCounter returns a copy of the options with the counter on or off.
+func withCounter(o map[string]any, on bool) map[string]any {
+	out := map[string]any{}
+	for k, v := range o {
+		if k != "counter" {
+			out[k] = v
+		}
+	}
+	if on {
+		out["counter"] = true
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func optStr(o map[string]any, name, def string) string {
 	if v, ok := o[name]; ok && v != nil {
 		if s := fmt.Sprint(v); s != "" {
@@ -774,10 +846,41 @@ func (m *Masker) exprFor(method string, o map[string]any, family, typ, loc strin
 		return e
 	}
 	vt := func(v string) string { return "(" + v + ")::text" }
+	if kind := numberedKind[method]; kind != "" && family == "text" && optBool(o, "counter") {
+		// counter: every value gets a number, in a random order fixed by the Build
+		// key (not the order of the originals: that would tell their sort order)
+		maxlen := typeLength(typ)
+		return func(v string) string {
+			b := cast(fmt.Sprintf("%s(%s, ptbk.k, %s)", f(method), vt(v), loc))
+			return cast(fmt.Sprintf("%s(%s, row_number() OVER (ORDER BY %s(ptbk.k, 'counter', %s), %s), length((count(*) OVER ())::text), %s, %d)",
+				f("counter"), b, f("u"), vt(v), v, quoteLiteral(kind), maxlen))
+		}
+	}
+	if unique && family == "text" {
+		if kind := numberedKind[method]; kind != "" {
+			// unique-safe: equal masked values get a number (ptb_nth), in the order
+			// of the original values, so the same data gives the same result
+			maxlen := typeLength(typ)
+			return func(v string) string {
+				b := cast(fmt.Sprintf("%s(%s, ptbk.k, %s)", f(method), vt(v), loc))
+				stem := "(" + b + ")::text"
+				if maxlen > 0 {
+					// room for " 999999": see ptb_nth
+					stem = fmt.Sprintf("rtrim(left(%s, %d))", stem, maxlen-7)
+				}
+				return cast(fmt.Sprintf("%s(%s, row_number() OVER (PARTITION BY %s ORDER BY %s), %s, %d, %s)",
+					f("nth"), b, stem, v, quoteLiteral(kind), maxlen, stem))
+			}
+		}
+		if method == "type4type" {
+			// unique-safe: the one-to-one form (a permutation within the format)
+			return func(v string) string { return cast(fmt.Sprintf("%s(%s, ptbk.k, 'type4type', false)", f("fpe"), vt(v))) }
+		}
+	}
 	switch method {
 	case "fake_first_name", "fake_last_name", "fake_full_name", "fake_phone", "fake_street",
 		"fake_house_number", "fake_postcode", "fake_city", "fake_address", "fake_company", "fake_iban", "fake_bsn", "fake_ip",
-		"fake_national_id":
+		"fake_national_id", "fake_username":
 		return func(v string) string { return cast(fmt.Sprintf("%s(%s, ptbk.k, %s)", f(method), vt(v), loc)) }
 	case "fake_email":
 		domain := optStr(o, "domain", "example.invalid")
@@ -1256,6 +1359,92 @@ BEGIN
   END IF;
   RETURN @.ptb_pick(CASE loc WHEN 'NL' THEN {LAST} WHEN 'DE' THEN {LAST_DE}{C_LASTS} ELSE {LAST_UK} END, k, 'co_l', v) || ' ' ||
     @.ptb_pick(CASE loc WHEN 'NL' THEN {COWORDS} WHEN 'DE' THEN {COWORDS_DE}{C_COWORDS} ELSE {COWORDS_UK} END, k, 'co_w', v) || ' ' || sfx;
+END $$`,
+
+	// logins (1.4.3): a fake first and last name in the shape of the original:
+	// jjansen, jan.jansen, j.jansen or jansen.j; a login like an email address
+	// gets @example.invalid; an all-capitals login stays in capitals
+	`CREATE FUNCTION @.ptb_fake_username(v text, k bytea, loc text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE STRICT AS
+$$ DECLARE f text; l text; u text; at boolean := position('@' in v) > 0; b text := split_part(v, '@', 1);
+BEGIN
+  IF loc NOT IN ('NL', 'DE', 'UK'{C_CODES}) THEN
+    u := 'user_' || @.ptb_hex(k, 'user', v, 6);
+  ELSE
+    f := @.ptb_pick(CASE loc WHEN 'NL' THEN {FIRSTMAIL} WHEN 'DE' THEN {FIRSTMAIL_DE}{C_FIRSTMAIL} ELSE {FIRSTMAIL_UK} END, k, 'user_f', v);
+    l := @.ptb_pick(CASE loc WHEN 'NL' THEN {LASTMAIL} WHEN 'DE' THEN {LASTMAIL_DE}{C_LASTMAIL} ELSE {LASTMAIL_UK} END, k, 'user_l', v);
+    u := CASE
+      WHEN b ~ '^[^.]{2,}[.][^.]$' THEN l || '.' || left(f, 1)
+      WHEN b ~ '^[^.][.][^.]{2,}$' THEN left(f, 1) || '.' || l
+      WHEN b ~ '^[^.]{2,}[.][^.]{2,}$' THEN f || '.' || l
+      ELSE left(f, 1) || l END;
+  END IF;
+  IF b = upper(b) AND b <> lower(b) THEN
+    u := upper(u);
+  END IF;
+  RETURN u || CASE WHEN at THEN '@example.invalid' ELSE '' END;
+END $$`,
+
+	// unique-safe masking (1.4.3): the n-th row of a group of equal masked values
+	// on a UNIQUE column. The first keeps its value, the next get a number: before
+	// the legal form for a company, attached for a login (before the @), else
+	// " n" at the end. With a length limit (maxlen) the groups are made on the
+	// stem (the value cut to leave room for " 999999"): when the numbered value
+	// does not fit, it is the stem with the number, so values of different groups
+	// never meet.
+	`CREATE FUNCTION @.ptb_nth(v text, n bigint, kind text, maxlen int, stem text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE AS
+$$ DECLARE head text := v; tail text := ''; num text; r text;
+BEGIN
+  IF v IS NULL OR n IS NULL OR n <= 1 THEN
+    RETURN v;
+  END IF;
+  num := CASE WHEN kind = 'login' THEN n::text ELSE ' ' || n END;
+  IF kind = 'login' AND position('@' in v) > 0 THEN
+    head := split_part(v, '@', 1);
+    tail := substr(v, length(head) + 1);
+  ELSIF kind = 'company' THEN
+    tail := coalesce(substring(v from '(?i)([\s,]+(?:b\.?v\.?|n\.?v\.?|v\.?o\.?f\.?|c\.?v\.?|bvba|vzw|asbl|srl|sprl|sa|sarl|sas|gmbh\s*&\s*co\.?\s*kg|gmbh|ag|kg|ohg|ug|e\.\s?k\.|ltd\.?|limited|plc|llp|llc|inc\.?|corp\.?))$'), '');
+    head := left(v, length(v) - length(tail));
+  END IF;
+  r := head || num || tail;
+  IF maxlen > 0 AND length(r) > maxlen THEN
+    r := stem || num;
+    IF length(r) > maxlen THEN
+      r := right(n::text, maxlen); -- a very short column: only the number fits
+    END IF;
+  END IF;
+  RETURN r;
+END $$`,
+
+	// counter (1.4.3, an option per column): every value gets a number, zero-padded
+	// to width (the digits of the number of copied rows), at the same place as
+	// ptb_nth puts it; with a length limit the text before it is shortened.
+	`CREATE FUNCTION @.ptb_counter(v text, n bigint, width int, kind text, maxlen int) RETURNS text
+LANGUAGE plpgsql IMMUTABLE AS
+$$ DECLARE head text := v; tail text := ''; num text;
+BEGIN
+  IF v IS NULL OR n IS NULL THEN
+    RETURN v;
+  END IF;
+  num := lpad(n::text, greatest(width, length(n::text)), '0');
+  IF kind <> 'login' THEN
+    num := ' ' || num;
+  END IF;
+  IF kind = 'login' AND position('@' in v) > 0 THEN
+    head := split_part(v, '@', 1);
+    tail := substr(v, length(head) + 1);
+  ELSIF kind = 'company' THEN
+    tail := coalesce(substring(v from '(?i)([\s,]+(?:b\.?v\.?|n\.?v\.?|v\.?o\.?f\.?|c\.?v\.?|bvba|vzw|asbl|srl|sprl|sa|sarl|sas|gmbh\s*&\s*co\.?\s*kg|gmbh|ag|kg|ohg|ug|e\.\s?k\.|ltd\.?|limited|plc|llp|llc|inc\.?|corp\.?))$'), '');
+    head := left(v, length(v) - length(tail));
+  END IF;
+  IF maxlen > 0 AND length(head) + length(num) + length(tail) > maxlen THEN
+    head := rtrim(left(head, greatest(maxlen - length(num) - length(tail), 0)));
+    IF length(head) + length(num) + length(tail) > maxlen THEN
+      RETURN right(num, maxlen); -- a very short column: only the counter fits
+    END IF;
+  END IF;
+  RETURN head || num || tail;
 END $$`,
 
 	`CREATE FUNCTION @.ptb_fake_email(v text, k bytea, loc text, domain text, n int) RETURNS text

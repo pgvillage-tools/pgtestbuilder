@@ -6,13 +6,15 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 )
 
-// Bulk actions of the Masking tab (1.4.2). Both act on the columns the list
-// shows (the filter plus "Only sensitive-looking or with a rule"), leave out
-// ignored tables, and ask for a confirmation first.
+// Bulk actions of the Masking tab (1.4.2): Set method, Reset to suggestions and
+// No masking. They act on the columns the list shows (the filter plus "Only
+// sensitive-looking or with a rule"), leave out tables without rows (Ignore,
+// Structure only), and ask for a confirmation first.
 
 // shownMaskColumns: the columns in the list, without those of ignored tables.
 func (u *appUI) shownMaskColumns() []*ColInfo {
@@ -185,6 +187,180 @@ func (u *appUI) onNoMaskingShown() {
 		}
 		u.log(fmt.Sprintf("No masking for shown columns: %d rules removed (%d sensitive-looking, %d key columns)",
 			len(withRule), len(sensitive), len(keys)))
+		u.afterMaskBulk()
+	})
+}
+
+// ---------------------------------------------------------------- one method for many columns
+
+// maskSetMethod is what Set method for shown columns would do.
+type maskSetMethod struct {
+	set         map[string]ColumnRule // new rule per column
+	changed     []string
+	skipped     []string // "table.column: why"
+	overwritten int      // columns that had another rule
+	same        int      // columns that have this rule already
+}
+
+// methodMisfit: why a method does not fit a column ("" = it fits).
+func methodMisfit(m *MethodInfo, ci *ColInfo) string {
+	for _, x := range MethodsFor(ci.Family, ci.Key, ci.NotNull) {
+		if x.Name == m.Name {
+			return ""
+		}
+	}
+	switch {
+	case ci.Key && !m.KeySafe:
+		return "key column"
+	case ci.NotNull && m.NoNull:
+		return "NOT NULL"
+	default:
+		return "type " + ci.Type
+	}
+}
+
+// bulkMethods: the methods for Set method for shown columns, with the number
+// of columns each fits. The key methods (key_map, key_hash) are left out: they
+// change whole key groups and stay a choice per column.
+func bulkMethods(cols []*ColInfo) (methods []*MethodInfo, fits map[string]int) {
+	fits = map[string]int{}
+	for i := range maskMethods {
+		m := &maskMethods[i]
+		if isKeyMethod(m.Name) {
+			continue
+		}
+		for _, ci := range cols {
+			if methodMisfit(m, ci) == "" {
+				fits[m.Name]++
+			}
+		}
+		if fits[m.Name] > 0 {
+			methods = append(methods, m)
+		}
+	}
+	return methods, fits
+}
+
+// planSetMethod: every column the method fits gets it (with the policy's
+// options when it is the method of the column's category); the others are
+// skipped with the reason.
+func planSetMethod(pol *MaskPolicy, cols []*ColInfo, rules map[string]ColumnRule, method string, counter bool) maskSetMethod {
+	r := maskSetMethod{set: map[string]ColumnRule{}}
+	m := methodByName(method)
+	if m == nil {
+		return r
+	}
+	for _, ci := range cols {
+		id := ci.ID()
+		if why := methodMisfit(m, ci); why != "" {
+			r.skipped = append(r.skipped, id+": "+why)
+			continue
+		}
+		rule := ColumnRule{Method: method}
+		if pol != nil {
+			if cr, ok := pol.Categories[ci.Category]; ok && cr.Method == method {
+				rule.Options = cr.Options
+			}
+		}
+		if counter && counterAllowed(method, ci.Family) {
+			rule.Options = withCounter(rule.Options, true)
+		}
+		if cur, has := rules[id]; has {
+			if reflect.DeepEqual(cur, rule) {
+				r.same++
+				continue
+			}
+			r.overwritten++
+		}
+		r.set[id] = rule
+		r.changed = append(r.changed, id)
+	}
+	return r
+}
+
+// onSetMethodShown: one method for the shown columns (e.g. Not sensitive for a
+// lock column that is in every table), after a confirmation.
+func (u *appUI) onSetMethodShown() {
+	if u.cols == nil || u.prof == nil {
+		return
+	}
+	cols := u.shownMaskColumns()
+	if len(cols) == 0 {
+		dialog.ShowInformation("Set method", "No columns in the list (outside tables without rows).\nChange the filter first.", u.w)
+		return
+	}
+	methods, fits := bulkMethods(cols)
+	labels := make([]string, len(methods))
+	byLabel := map[string]string{}
+	for i, m := range methods {
+		labels[i] = fmt.Sprintf("%s  (fits %d of %d)", m.Label, fits[m.Name], len(cols))
+		byLabel[labels[i]] = m.Name
+	}
+	radio := widget.NewRadioGroup(labels, nil)
+	counter := widget.NewCheck("Add a counter (every value unique)", nil)
+	counter.Disable()
+	radio.OnChanged = func(l string) {
+		if counterAllowed(byLabel[l], "") {
+			counter.Enable()
+		} else {
+			counter.SetChecked(false)
+			counter.Disable()
+		}
+	}
+	scroll := container.NewVScroll(radio)
+	scroll.SetMinSize(fyne.NewSize(460, 380))
+	head := widget.NewLabel(fmt.Sprintf("One method for the %d shown columns (filter: %q). Columns it does not fit are skipped. "+
+		"The key methods (one-to-one map, long hash) are set per column: they change a whole key group.",
+		len(cols), u.mask.filter.Text))
+	head.Wrapping = fyne.TextWrapWord
+	d := dialog.NewCustomConfirm("Set method for shown columns", "Next...", "Cancel",
+		container.NewBorder(head, counter, nil, nil, scroll), func(ok bool) {
+			if !ok || radio.Selected == "" {
+				return
+			}
+			u.confirmSetMethod(cols, byLabel[radio.Selected], counter.Checked)
+		}, u.w)
+	d.Resize(fyne.NewSize(620, 560))
+	d.Show()
+}
+
+func (u *appUI) confirmSetMethod(cols []*ColInfo, method string, counter bool) {
+	m := methodByName(method)
+	plan := planSetMethod(u.policy, cols, u.prof.ColumnRules, method, counter)
+	label := m.Label
+	if counter {
+		label += " + counter"
+	}
+	if len(plan.changed) == 0 {
+		msg := fmt.Sprintf("Nothing to change: %d of the shown columns have %s already", plan.same, label)
+		if len(plan.skipped) > 0 {
+			msg += fmt.Sprintf(", %d are skipped (%s)", len(plan.skipped), nameList(plan.skipped, 5))
+		}
+		dialog.ShowInformation("Set method", msg+".", u.w)
+		return
+	}
+	text := fmt.Sprintf("%d columns get %s", len(plan.changed), label)
+	if plan.overwritten > 0 {
+		text += fmt.Sprintf(" (%d existing rules overwritten)", plan.overwritten)
+	}
+	if plan.same > 0 {
+		text += fmt.Sprintf(", %d have it already", plan.same)
+	}
+	text += ".\n\nChange: " + nameList(plan.changed, 8) + "."
+	if len(plan.skipped) > 0 {
+		text += fmt.Sprintf("\n\nSkipped (method does not fit): %s.", nameList(plan.skipped, 8))
+	}
+	if method == "keep" || method == "not_sensitive" {
+		text += "\n\n⚠ These columns are copied unmasked."
+	}
+	text += "\n\nTo undo: close without saving, or reload the profile."
+	u.maskBulkConfirm("Set method for shown columns", text, "Set "+label, func() {
+		for _, id := range plan.changed {
+			u.prof.ColumnRules[id] = plan.set[id]
+			u.log(fmt.Sprintf("Masking rule: %s → %s", id, label))
+		}
+		u.log(fmt.Sprintf("Set method for shown columns: %d columns → %s, %d skipped, %d overwritten",
+			len(plan.changed), label, len(plan.skipped), plan.overwritten))
 		u.afterMaskBulk()
 	})
 }

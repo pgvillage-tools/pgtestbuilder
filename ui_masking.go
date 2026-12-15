@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -18,7 +19,7 @@ import (
 // the profile and applied during the Build (mask.go).
 
 // Detected has a fixed width; Status (last) takes the rest, so warnings stay readable.
-var maskColWidths = []float32{250, 120, 340, 200}
+var maskColWidths = []float32{250, 120, 300, 250} // Method: room for "Fake company name + counter"
 
 const methodNone = "– none –"
 
@@ -36,6 +37,7 @@ type maskingView struct {
 	reloadBtn     *widget.Button
 	newLocaleBtn  *widget.Button
 	previewBtn    *widget.Button
+	setBtn        *widget.Button // 1.4.2: one method for the shown columns
 	resetBtn      *widget.Button // 1.4.2: shown columns back to the suggestions
 	noneBtn       *widget.Button // 1.4.2: no masking for the shown columns
 	root          fyne.CanvasObject
@@ -56,8 +58,10 @@ func newMaskingView(u *appUI) *maskingView {
 	mv.detectBtn = widget.NewButton("Detect", u.onDetect)
 	mv.applyBtn = widget.NewButton("Apply suggestions", u.applyMaskSuggestions)
 	mv.previewBtn = widget.NewButton("Preview", u.onMaskPreview)
+	// bulk actions on the shown columns (the row is labelled "Shown columns:")
+	mv.setBtn = widget.NewButton("Set method...", u.onSetMethodShown)
 	mv.resetBtn = widget.NewButton("Reset to suggestions...", u.onResetMaskRules)
-	mv.noneBtn = widget.NewButton("No masking for shown columns...", u.onNoMaskingShown)
+	mv.noneBtn = widget.NewButton("No masking...", u.onNoMaskingShown)
 	mv.locale = widget.NewSelect((*LocaleSet)(nil).Codes(), nil)
 	mv.filter = widget.NewEntry()
 	mv.filter.SetPlaceHolder("Filter by table or column")
@@ -86,18 +90,21 @@ func newMaskingView(u *appUI) *maskingView {
 	mv.onlySensitive.OnChanged = func(bool) { mv.rebuild() }
 	mv.locale.OnChanged = func(l string) { u.setMaskLocale(l) }
 
-	tools := container.NewHBox(widget.NewLabel("Locale:"), mv.locale, mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn)
-	top := container.NewVBox(
-		container.NewBorder(nil, nil, nil, tools, mv.policyLb),
-		container.NewBorder(nil, nil, nil, container.NewHBox(mv.onlySensitive, mv.resetBtn, mv.noneBtn), mv.filter),
-		mv.summary, header, widget.NewSeparator())
+	// three rows: the policy and locale; the filter (full width); the actions,
+	// with on the right the bulk actions on the shown columns
+	policyRow := container.NewBorder(nil, nil, nil,
+		container.NewHBox(widget.NewLabel("Locale:"), mv.locale, mv.reloadBtn, mv.newLocaleBtn), mv.policyLb)
+	filterRow := container.NewBorder(nil, nil, nil, mv.onlySensitive, mv.filter)
+	actionRow := container.NewHBox(mv.detectBtn, mv.applyBtn, mv.previewBtn, layout.NewSpacer(),
+		widget.NewLabel("Shown columns:"), mv.setBtn, mv.resetBtn, mv.noneBtn)
+	top := container.NewVBox(policyRow, filterRow, actionRow, mv.summary, header, widget.NewSeparator())
 	mv.root = container.NewBorder(top, nil, nil, nil, mv.list)
 	mv.setEnabled(false)
 	return mv
 }
 
 func (mv *maskingView) setEnabled(on bool) {
-	for _, b := range []*widget.Button{mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn, mv.resetBtn, mv.noneBtn} {
+	for _, b := range []*widget.Button{mv.detectBtn, mv.applyBtn, mv.previewBtn, mv.reloadBtn, mv.newLocaleBtn, mv.setBtn, mv.resetBtn, mv.noneBtn} {
 		if on {
 			b.Enable()
 		} else {
@@ -125,6 +132,9 @@ func (u *appUI) loadPolicy(reload bool) {
 		}
 	} else if reload {
 		u.log("Reloaded masking policy " + pol.Path)
+	}
+	for _, x := range pol.Extended {
+		u.log("Masking policy " + pol.Path + ": added " + x + "; the file itself is unchanged (add it there to keep it when editing)")
 	}
 	if pol.Created {
 		u.log("First run: created the masking policy " + pol.Path + " with the built-in defaults " +
@@ -198,9 +208,11 @@ func (u *appUI) setMaskLocale(l string) {
 	u.log("Masking locale for this database: " + l)
 }
 
+// tableIgnored: the table gets no rows (Ignore, or Structure only), so its
+// columns are not masked, sampled or listed for a rule.
 func (u *appUI) tableIgnored(t string) bool {
 	ch := u.choices[t]
-	return ch != nil && ch.Class == ClassIgnore
+	return ch != nil && !ch.Class.CopiesRows()
 }
 
 // maskPlan gives the masking decisions as the Build will make them (incl. key
@@ -216,6 +228,9 @@ func (u *appUI) maskPlan() *Masker {
 // copied unmasked.
 func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
 	if u.tableIgnored(ci.Table) {
+		if u.classOf(ci.Table) == ClassStructure {
+			return "Structure only: no rows copied", false
+		}
 		return "table ignored: not copied", false
 	}
 	if p := u.maskPlan(); p != nil {
@@ -238,7 +253,10 @@ func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
 					st = "masked via " + mc.Via + " (" + label + ")"
 				}
 				if mc.Note != "" {
-					st = "⚠ " + st + "; " + mc.Note
+					st += "; " + mc.Note
+					if !infoNote(mc.Note) {
+						st = "⚠ " + st
+					}
 				}
 				return st, false
 			case MaskKept:
@@ -387,6 +405,9 @@ func (mv *maskingView) updateRow(id widget.ListItemID, o fyne.CanvasObject) {
 	if r, ok := u.prof.ColumnRules[ci.ID()]; ok {
 		if m := methodByName(r.Method); m != nil {
 			cur = buttonLabel(m.Label)
+			if optBool(r.Options, "counter") {
+				cur += " + counter"
+			}
 		}
 	}
 	if btn.Text != cur {
@@ -404,6 +425,19 @@ func (mv *maskingView) updateRow(id widget.ListItemID, o fyne.CanvasObject) {
 	objs[4].(*widget.Label).SetText(status)
 }
 
+// infoNote: a note of a masked column that only informs (how a UNIQUE column
+// stays unique, the counter): no ⚠ in the Status column.
+func infoNote(note string) bool {
+	for _, part := range strings.Split(note, "; ") {
+		switch part {
+		case "counter: every value unique", "column is UNIQUE: equal values get a number", "one-to-one: column is UNIQUE":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // buttonLabel is a method's name as it fits on the Method button: a long label
 // without its explanation in brackets ("Fake national ID (BSN / ...)" → "Fake
 // national ID"); the method list and the Status column show the whole label.
@@ -416,7 +450,7 @@ func buttonLabel(label string) string {
 	return label
 }
 
-func (u *appUI) setMaskRule(colID, label string) {
+func (u *appUI) setMaskRule(colID, label string, counter bool) {
 	if label == methodNone {
 		if _, ok := u.prof.ColumnRules[colID]; !ok {
 			return
@@ -428,8 +462,9 @@ func (u *appUI) setMaskRule(colID, label string) {
 		if m == nil {
 			return
 		}
+		counter = counter && counterAllowed(m.Name, "")
 		r := u.prof.ColumnRules[colID]
-		if r.Method == m.Name {
+		if r.Method == m.Name && optBool(r.Options, "counter") == counter {
 			return
 		}
 		r = ColumnRule{Method: m.Name}
@@ -438,8 +473,15 @@ func (u *appUI) setMaskRule(colID, label string) {
 				r.Options = cr.Options // the policy's default options for this category
 			}
 		}
+		if counter {
+			r.Options = withCounter(r.Options, true)
+		}
 		u.prof.ColumnRules[colID] = r
-		u.log(fmt.Sprintf("Masking rule: %s → %s", colID, m.Label))
+		what := m.Label
+		if counter {
+			what += " + counter"
+		}
+		u.log(fmt.Sprintf("Masking rule: %s → %s", colID, what))
 	}
 	// A rule on a key column changes its whole key group, so all rows are
 	// refreshed (the list itself stays: no jump to the top).
@@ -573,7 +615,7 @@ func (u *appUI) onDetect() {
 			u.log(fmt.Sprintf("Content detection: %d tables (%d columns) sampled%s in %s; %d sensitive-looking columns (was %d)",
 				rep.Sampled, len(samples), skipped, time.Since(start).Round(time.Millisecond), after, before))
 			if n := len(rep.Ignored) + len(rep.Empty); n > 0 {
-				u.log(fmt.Sprintf("Content detection: not sampled: %d ignored tables (not copied) and %d tables with 0 rows "+
+				u.log(fmt.Sprintf("Content detection: not sampled: %d tables without rows (Ignore, Structure only) and %d tables with 0 rows "+
 					"(statistics); earlier results for them are kept", len(rep.Ignored), len(rep.Empty)))
 			}
 			if len(rep.Failed) > 0 {
@@ -762,6 +804,20 @@ func (u *appUI) chooseMaskMethod(colID string) {
 	}
 	radio := widget.NewRadioGroup(opts, nil)
 	radio.SetSelected(cur)
+	// counter (1.4.3): only for the name, company, address and login methods
+	counter := widget.NewCheck("Add a counter (every value unique)", nil)
+	counter.SetChecked(optBool(u.prof.ColumnRules[colID].Options, "counter"))
+	curCounter := counter.Checked
+	fitCounter := func(label string) {
+		if m := methodByLabel(label); m != nil && counterAllowed(m.Name, ci.Family) {
+			counter.Enable()
+		} else {
+			counter.SetChecked(false)
+			counter.Disable()
+		}
+	}
+	fitCounter(cur)
+	radio.OnChanged = fitCounter
 	info := fmt.Sprintf("%s (%s)", colID, ci.Type)
 	if ci.Category != "" {
 		info += "\nDetected: " + ci.Category
@@ -773,9 +829,9 @@ func (u *appUI) chooseMaskMethod(colID string) {
 	scroll.SetMinSize(fyne.NewSize(360, 420))
 	if ci.Family != "json" {
 		d := dialog.NewCustomConfirm("Masking method", "Set", "Cancel",
-			container.NewBorder(widget.NewLabel(info), nil, nil, nil, scroll), func(ok bool) {
-				if ok && radio.Selected != "" && radio.Selected != cur {
-					u.setMaskRule(colID, radio.Selected)
+			container.NewBorder(widget.NewLabel(info), counter, nil, nil, scroll), func(ok bool) {
+				if ok && radio.Selected != "" && (radio.Selected != cur || counter.Checked != curCounter) {
+					u.setMaskRule(colID, radio.Selected, counter.Checked)
 				}
 			}, u.w)
 		d.Show()
@@ -808,7 +864,7 @@ func (u *appUI) chooseMaskMethod(colID string) {
 			}
 			if radio.Selected != jsonLabel {
 				if radio.Selected != cur {
-					u.setMaskRule(colID, radio.Selected)
+					u.setMaskRule(colID, radio.Selected, false)
 				}
 				return
 			}

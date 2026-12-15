@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"image/color"
 	"math/rand/v2"
 	"net/url"
 	"path/filepath"
@@ -11,16 +12,22 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 )
 
 // ignoredTables lists the tables with class Ignore.
-func (u *appUI) ignoredTables() []string {
+func (u *appUI) ignoredTables() []string { return u.tablesOfClass(ClassIgnore) }
+
+// structureTables lists the tables with class Structure only.
+func (u *appUI) structureTables() []string { return u.tablesOfClass(ClassStructure) }
+
+func (u *appUI) tablesOfClass(c Class) []string {
 	var out []string
 	for _, n := range u.cat.Names {
-		if u.choices[n].Class == ClassIgnore {
+		if u.choices[n].Class == c {
 			out = append(out, n)
 		}
 	}
@@ -51,12 +58,12 @@ func (u *appUI) onStructureSQL() {
 	if u.cat == nil {
 		return
 	}
-	src, version, tgt, owner, ignored := u.src, u.srcInfo.VersionNum, u.targetSchema(), u.src.User, u.ignoredTables()
+	src, version, tgt, owner, ignored, structOnly := u.src, u.srcInfo.VersionNum, u.targetSchema(), u.src.User, u.ignoredTables(), u.structureTables()
 	done := u.busy("Reading the structure...", fmt.Sprintf("%s  %s %s", src, schemaWord(src.Schema), src.Schema))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		plan, err := ReadStructurePlan(ctx, src, version, tgt, owner, ignored)
+		plan, err := ReadStructurePlan(ctx, src, version, tgt, owner, ignored, structOnly)
 		fyne.Do(func() {
 			done()
 			if err != nil {
@@ -72,18 +79,33 @@ func (u *appUI) onStructureSQL() {
 
 func (u *appUI) showScript(plan *StructurePlan) {
 	script := plan.Script("Build copies the selected rows here (COPY from the source, in the same transaction).")
-	box := widget.NewMultiLineEntry()
-	box.SetText(script)
-	box.TextStyle = fyne.TextStyle{Monospace: true}
-	box.Wrapping = fyne.TextWrapOff
+	lines := strings.Split(script, "\n")
 
+	// A text box lays out all its text before it can draw: with a large script
+	// (krdba: 824 functions, tens of thousands of lines) the window stopped
+	// responding. Up to scriptBoxMaxLines the text box (to select part of the
+	// text); larger scripts in a list that only draws the lines in view.
+	var box fyne.CanvasObject
 	info := widget.NewLabel(fmt.Sprintf("%s → %s: %s", plan.Src, plan.Tgt, plan.Summary()))
 	info.Truncation = fyne.TextTruncateEllipsis
 	top := container.NewVBox(info)
+	if len(lines) <= scriptBoxMaxLines && len(script) <= scriptBoxMaxBytes {
+		e := widget.NewMultiLineEntry()
+		e.SetText(script)
+		e.TextStyle = fyne.TextStyle{Monospace: true}
+		e.Wrapping = fyne.TextWrapOff
+		box = e
+	} else {
+		box = linesList(lines, true)
+		top.Add(widget.NewLabel(fmt.Sprintf("%s lines (%s): shown read-only; Copy to clipboard or Save as... gives the whole script.",
+			fmtCount(int64(len(lines))), fmtBytes(int64(len(script))))))
+	}
 	if len(plan.Warnings) > 0 {
-		w := container.NewScroll(widget.NewLabel("⚠ " + strings.Join(plan.Warnings, "\n⚠ ")))
-		w.SetMinSize(fyne.NewSize(0, 110))
-		top.Add(w)
+		warn := make([]string, len(plan.Warnings))
+		for i, w := range plan.Warnings {
+			warn[i] = "⚠ " + w
+		}
+		top.Add(sizedBox(linesList(warn, false), 110))
 	}
 	copyBtn := widget.NewButton("Copy to clipboard", func() { u.w.Clipboard().SetContent(script) })
 	saveBtn := widget.NewButton("Save as...", func() {
@@ -105,6 +127,37 @@ func (u *appUI) showScript(plan *StructurePlan) {
 	d := dialog.NewCustom("Structure SQL", "Close", content, u.w)
 	d.Resize(fyne.NewSize(1000, 700))
 	d.Show()
+}
+
+// The Structure SQL window: up to these sizes the script is shown in a text box.
+const (
+	scriptBoxMaxLines = 3000
+	scriptBoxMaxBytes = 200 << 10
+)
+
+// linesList shows text lines in a list that only draws the rows in view, so a
+// very long text keeps the window responsive.
+func linesList(lines []string, mono bool) *widget.List {
+	return widget.NewList(
+		func() int { return len(lines) },
+		func() fyne.CanvasObject {
+			l := widget.NewLabel("")
+			l.TextStyle = fyne.TextStyle{Monospace: mono}
+			l.Truncation = fyne.TextTruncateEllipsis
+			return l
+		},
+		func(i widget.ListItemID, o fyne.CanvasObject) {
+			if i < len(lines) {
+				o.(*widget.Label).SetText(strings.ReplaceAll(lines[i], "\t", "    "))
+			}
+		})
+}
+
+// sizedBox gives an object a fixed minimum height (a list has almost none).
+func sizedBox(o fyne.CanvasObject, h float32) fyne.CanvasObject {
+	r := canvas.NewRectangle(color.Transparent)
+	r.SetMinSize(fyne.NewSize(0, h))
+	return container.NewStack(r, o)
 }
 
 // ---------------------------------------------------------------- Build
@@ -213,7 +266,7 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 		tr = masker
 	}
 	pol, locale := u.policy, u.maskLocale()
-	src, version, tgt, owner, ignored := u.src, u.srcInfo.VersionNum, u.tgt, u.src.User, u.ignoredTables()
+	src, version, tgt, owner, ignored, structOnly := u.src, u.srcInfo.VersionNum, u.tgt, u.src.User, u.ignoredTables(), u.structureTables()
 	srcProduct := u.srcInfo.Product
 	srcIdxNote := SourceIndexAudit(u.srcIdx)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -242,7 +295,7 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 	go func() {
 		var rep *BuildReport
 		var res *SelectionResult
-		plan, err := ReadStructurePlan(ctx, src, version, tgt.Schema, owner, ignored)
+		plan, err := ReadStructurePlan(ctx, src, version, tgt.Schema, owner, ignored, structOnly)
 		if err == nil {
 			total := float64(len(plan.Pre) + len(plan.Post) + len(plan.Final) + len(plan.Owners) +
 				len(plan.Tables) + len(x.Order) + 6)
@@ -306,7 +359,7 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 				audit := NewMaskAudit(masker, src, tgt, res.Seed, pol, locale, res, AuditContext{
 					Tables: u.cat.Names, Choices: u.choices, VirtualFKs: u.prof.VirtualFKs, DetectedAt: u.prof.DetectedAt,
 					PolicyStatus: u.policyStatus(), Total: took, Report: rep, SourceServer: srcProduct,
-					SourceIndexes: srcIdxNote,
+					SourceIndexes: srcIdxNote, NotValidFKs: NotValidAudit(plan, rep),
 				})
 				if path, err := audit.Write(u.auditDir()); err != nil {
 					u.log("Masking audit report could not be written: " + err.Error())

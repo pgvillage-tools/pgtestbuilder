@@ -3,11 +3,19 @@
 Desktop tool (Go + Fyne) that copies a **referentially sane subset** of a PostgreSQL schema
 into a new schema, for building test databases. See `DESIGN.md` for the full design.
 
-## Status: version 1.4.1 (2026-11-27)
+## Status: version 1.4.3 (2026-12-11)
 
 All 6 stages of the design are built, plus masking, the audit report, the command line, packages
 and locale files. New per version:
 
+- **1.4.3**: unique-safe masking on UNIQUE columns (equal fake names, companies and logins
+  numbered, Type4Type one-to-one), the option *Add a counter (every value unique)* per column
+  (also in *Set method...*), and the method *Fake username* with login detection (MASKING.md §4).
+- **1.4.2**: the table class *Structure only* (created empty, foreign keys to it NOT VALID), the
+  reachability check on the Tables tab ("⚠ not reached from a driving table"), *Set method...*,
+  *Reset to suggestions...* and *No masking...* for the shown columns on the Masking tab (with a
+  tidier layout), the *Structure SQL* window usable on very large schemas, no virtual FK
+  suggestion of a column to itself, and the Ginkgo tests (138 specs, see Tests).
 - **1.4.1**: the table class *Parent only*, where the rows of a table come from in the Preview
   (with the hint "consider Parent only"), and temporary source indexes only proposed when they
   help (below 2%).
@@ -67,7 +75,7 @@ Working now:
   columns, self references, NOT ENFORCED, temporal). Tables that were never analyzed are counted
   (max 5 seconds per table).
 - **Tables tab**: suggested class per table (Full / Driving / Follow / Ignore) with the reason,
-  or *Parent only* (1.4.1, never suggested, the DBA chooses it),
+  or *Parent only* (1.4.1) or *Structure only* (1.4.2), both never suggested (the DBA chooses them),
   ★ driving candidates, filter, sort, percentage per driving table. The name filter takes a
   pattern too (1.2.0): `his_%` or `his_*` = every table starting with `his_` (`%` and `*` = any
   text, `_` is an ordinary character). **Set class for shown tables...** gives every table in
@@ -131,6 +139,14 @@ Working now:
   - Grants or policies for roles that do not exist on the target are skipped with a warning.
 - **Masking tab** (masking stages M1–M5, see `MASKING.md`): detection, rules per column, and
   masking during the Build.
+  - **Bulk actions** (1.4.2), on the columns the list shows (filter plus *Only sensitive-looking
+    or with a rule*; tables without rows left out), each after a confirmation:
+    *Set method...* (row "Shown columns:") gives them one method (the list shows per method how many
+    shown columns it fits; columns it does not fit are skipped and named; the key methods are
+    left out, they change whole key groups), e.g. *Not sensitive* for a lock column that is in
+    every table; *Reset to suggestions...* puts them back to what the policy suggests;
+    *No masking...* removes their rules, with a warning that names the
+    sensitive-looking and key columns.
   - A masking policy (`policies/default.json`, next to `profiles/`, written the first time) holds
     the name detectors (Dutch and English), content detectors, the method per category and the
     default locale. Edit it to tune detection for your environment; *Reload policy* reads it again.
@@ -251,6 +267,21 @@ Working now:
   no window. The window shows per index "reads ~0.4%" ("(estimate)" before the first
   Calculate) and "last Calculate: X s in these steps", and with an empty Seed field it advises
   a fixed seed. Checked on nibsec_10m: proposals at 1% driving, none at 2% and 10%.
+- **Not reached** (1.4.2): with a driving table chosen, the Tables tab works out at once (no
+  database) which Follow and Parent only tables no selected row can reach, the way the
+  selection walks the relationships: they get "⚠ not reached from a driving table: will get 0
+  rows" in *Suggested because*, the summary line counts them, and the class filter
+  "⚠ Not reached" lists them (e.g. to give them a class with *Set class for shown tables*).
+- **Structure only** (1.4.2): the table is created in the target with its whole structure
+  (columns, keys, indexes, checks, triggers, grants, sequences) but without rows, e.g. for
+  staging, log or history tables (`tmp_%`, `his_%`) that the application needs but the test
+  does not. No rows are selected, nothing is followed through it, its columns are not masked
+  or sampled. Foreign keys from copied tables to it are created **NOT VALID**: the copied rows
+  are not checked against the empty table, new rows are (a failure, e.g. NOT VALID on a
+  partitioned table before PostgreSQL 18, is only a warning). The Preview says per child table
+  "N rows point to Structure only table X: ... created NOT VALID"; the Relationships tab shows
+  "not followed (Structure only)"; the audit report has the class "structure only (no rows)"
+  and a row *Foreign keys NOT VALID* (`{{not_valid_fks}}`) that names them.
 - **Parent only** (1.4.1): a one-way street for shared tables such as `addresses`. The table
   only gets the rows that other selected rows point to (their parents); its rows never pull in
   children, so a shared address does not bring all orders, invoices and shipments that use it.
@@ -373,7 +404,7 @@ go run .
 ## Tests
 
 The tests use [Ginkgo](https://onsi.github.io/ginkgo/) with the Gomega matchers (`go.mod`:
-Ginkgo v2.35.0, Gomega v1.44.0, as in pgdemo and QNibbler). 119 specs in 2 suites; they need no
+Ginkgo v2.35.0, Gomega v1.44.0, as in pgdemo and QNibbler). 147 specs in 2 suites; they need no
 database and no screen, and run in well under a second:
 
 ```bash
@@ -386,10 +417,12 @@ ginkgo -r -v         # the same, one line per spec (go install github.com/onsi/g
 |---|---|
 | `pgTestBuilder_suite_test.go` | the suite of package main: hooks Ginkgo into `go test` |
 | `testkit_test.go` | no specs: a small shop schema in memory (13 tables, real foreign keys, columns without one) |
-| `classify_test.go` | the class suggestion (Full, ★ candidates and their reasons, never Driving, Parent only or Ignore), the class labels, the selection plan (down never into Full, driving or Parent only tables, Ignore, a foreign key that is not followed), ParsePercent and small helpers |
+| `classify_test.go` | the class suggestion (Full, ★ candidates and their reasons, never Driving, Parent only or Ignore), the class labels, the selection plan (down never into Full, driving or Parent only tables, Structure only and Ignore, a foreign key that is not followed), ParsePercent and small helpers |
+| `reach_test.go` | which tables can get rows: driving, down, up (also through a parent of a reached table), Parent only, virtual FKs, Ignore / Structure only on purpose, no driving table yet |
+| `ddl_test.go` | foreign keys to a Structure only table: which ones, NOT VALID once, NOT ENFORCED left alone, the audit row |
 | `vfk_test.go` | virtual foreign key suggestions (`_id`, plurals, real self references, no column pointing to itself, rejected and existing ones left out) and their validation; the orphan count SQL |
 | `srcidx_test.go` | temporary source indexes: the share a down step reads (estimate and from the last Calculate), the 2% rule, the step time, the share text, `nibptb_` names, existing indexes, the SQL |
-| `mask_test.go` | detection by name, keys, methods per column, the suggested rule (key-safe, UNIQUE, fallback), the masking plan (no rule, key groups, conflicts), Reset to suggestions and No masking |
+| `mask_test.go` | detection by name, keys, methods per column, the suggested rule (key-safe, UNIQUE, fallback), the masking plan (no rule, key groups, conflicts), Set method, Reset to suggestions and No masking; unique-safe masking, the counter, login detection |
 | `profile_test.go` | profile file name, save and load, no passwords, missing / newer / old files, applying a profile to the schema (notes) |
 | `logan_test.go` | the detailed log line format and durations, a log of a Calculate and a Build read back by the analyser (runs, tables, SQL, errors, report, compare), "Where the time went" |
 | `internal/nibbler/*_test.go` | the About animation (as in QNibbler) |

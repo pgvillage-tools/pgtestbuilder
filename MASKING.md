@@ -106,7 +106,7 @@ With a fallback in the policy:
 
 such columns get that method instead (also with "Update N rules" after Detect or a policy
 change). Never in place of a fitting method, never on key columns (those keep `key_map` /
-`key_hash`), and on a UNIQUE column `key_map` is used (Type4Type can produce duplicates). The
+`key_hash`), and on a UNIQUE column Type4Type uses its one-to-one form (1.4.3; before: `key_map`). The
 rule records why, e.g. `"reason": "fallback (phone: fake_phone does not fit bigint)"`; the Masking
 tab, the Log and the audit report show it, so you can choose a better method. Without the line
 (the default) nothing changes. Keys, `keep` and `not_sensitive` cannot be the fallback.
@@ -154,6 +154,7 @@ Added in November 2026 (also merged into an existing `policies/default.json`):
 | Category | Recognises (examples) | Default method |
 |---|---|---|
 | `id_document` | `document_number`, `passport_number`, `paspoortnummer`, `id_card_nr`, `rijbewijsnummer` (exact names, so `document_type` stays readable) | `key_map` |
+| `username` | `username`, `user_name`, `login`, `login_name`, `loginnaam`, `gebruikersnaam`, `account_name`, `benutzername`, `nom_d_utilisateur` (exact names, so `login_ip` or `last_login` stay readable; 1.4.3, added in memory to a policy file without it) | `fake_username` |
 | `full_name` | also `third_party_name`, `driver_name`, `contact_person`, `partner_name`, `employee_name`, `customer_name`, `beneficiary` / `begunstigde` (exact names, not every `…_name`) | `fake_full_name` |
 | `address` | a whole address in one text column: `from_address`, `to_address`, `home_address`, `delivery_address`, `bezoekadres`, … | `fake_address` |
 | `salary` | also `gross`, `net`, `bruto`, `netto`, `pension`, `bonus`, `loonheffing` – numeric columns in pay tables only (`payslip`, `payroll`, `salar…`, `loon`, `contract`) | `noise` |
@@ -202,11 +203,12 @@ an SQL text, `pg_stat_activity` or the server log.
 
 | Method | Effect | Options | On key columns |
 |---|---|---|---|
-| `fake_first_name`, `fake_last_name`, `fake_full_name` | name from dictionary | locale | no |
+| `fake_first_name`, `fake_last_name`, `fake_full_name` | name from dictionary | locale, `counter` | no |
 | `fake_email` | `jan.devries37@example.invalid` (unique: hash part added) | locale, domain | no (see `key_hash`) |
 | `fake_phone` | mobile number of the locale: NL `06-12345678`, DE `0171 2345678`, UK `07123 456789`, a locale file: its pattern (international form when the original starts with +) | locale | no |
-| `fake_street`, `fake_house_number`, `fake_postcode`, `fake_city`, `fake_address` | realistic address parts | locale, `locale_from` | no |
-| `fake_company` | company name: surname + trade word + legal form (the original's legal form is kept) | locale, `locale_from` | no |
+| `fake_street`, `fake_house_number`, `fake_postcode`, `fake_city`, `fake_address` | realistic address parts (`counter`: not for house number and postcode) | locale, `locale_from`, `counter` | no |
+| `fake_company` | company name: surname + trade word + legal form (the original's legal form is kept) | locale, `locale_from`, `counter` | no |
+| `fake_username` | login (1.4.3), in the shape of the original: `jjansen`, `jan.jansen`, `j.jansen`, `jansen.j`; capitals stay capitals; a login like an email address gets `@example.invalid` | locale, `counter` | no |
 | `fake_iban` | valid IBAN (mod-97) of the original's country (NL, DE, GB, or of a locale file), else of the locale | locale | no (see `key_map`) |
 | `fake_bsn` | valid BSN (11-check) | – | no (see `key_map`) |
 | `fake_national_id` | valid national ID of the locale: BSN (NL), Steuer-ID (DE), National Insurance number (UK, `AB 12 34 56 C`) | locale | no (see `key_map`) |
@@ -234,6 +236,32 @@ registry in the code; new methods (and countries) can be added without changing 
 **Unique columns** keep their uniqueness: methods that can produce duplicates (e.g. `fake_email`)
 add a short keyed hash part. Every PRIMARY KEY and UNIQUE constraint is validated in the target
 after the load anyway: a duplicate would make the Build fail and roll back, never pass silently.
+
+**Unique-safe masking** (1.4.3), on a single-column UNIQUE column (not a key column):
+
+- Names, company, street, city, address and login (`fake_first_name`, `fake_last_name`,
+  `fake_full_name`, `fake_company`, `fake_street`, `fake_city`, `fake_address`, `fake_username`):
+  equal masked values are numbered within the copied table. The first keeps its value, the next
+  get a number: before the legal form for a company ("Jansen Bouw 2 B.V."), attached for a login
+  ("jjansen2"), else at the end ("Jan Jansen 2"), in the order of the original values. Generated
+  names have no digits, so a numbered value never meets a plain one. With a length limit
+  (`varchar(n)`) the groups are made on the value cut to leave room for " 999999"; a numbered value
+  that does not fit is that stem with the number. Status: "column is UNIQUE: equal values get a
+  number". These methods are kept on UNIQUE columns by the suggestion (before 1.4.3: `key_map`).
+- Type4Type uses its one-to-one form (the format-preserving map of `key_map`): same length and
+  character types, never a duplicate (the originals prove the format has room enough). Letters
+  with accents stay as they are in this form. Status: "one-to-one: column is UNIQUE".
+- Format-bound methods (BSN, IBAN, national ID, phone, postcode, IP, partial) keep `key_map`.
+- Not seen as UNIQUE: composite UNIQUE keys, expression indexes (`lower(name)`) and partial
+  indexes; use the counter there.
+
+**Counter** (1.4.3, option `"counter": true` per rule, for the methods of the first point above
+except house number and postcode): every value gets a number, at the same place as the numbering
+("Jansen Bouw 0042 B.V.", "Jan Jansen 0042", "jjansen0042"), zero-padded to the digits of the
+number of copied rows, in a random order fixed by the Build key (not the order of the originals,
+which would tell their sort order). Every value unique, also on a column that is not UNIQUE. In
+the method window "Add a counter (every value unique)", also in *Set method...*; the Method button
+shows "+ counter", the audit report the option `counter`.
 
 ---
 
@@ -587,3 +615,5 @@ fonts (no extra software needed); characters they lack are replaced (`→` becom
   is sensitive, the DBA chooses a stricter method (`lorem`, `null`).
 - Other countries: a locale file (§5); a new national ID check needs code.
 - Key masking of numeric surrogate keys is deliberately not supported.
+- Many numbered company names: the NL locale has 12 trade words, so with thousands of companies
+  many names get a number (43% of 5,000 in a test); a longer list in the locale file helps.

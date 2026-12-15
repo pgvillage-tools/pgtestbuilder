@@ -347,11 +347,15 @@ func runProfile(args []string) int {
 	for _, n := range notes {
 		log.say("Profile warning: %s", n)
 	}
-	ignored := func(t string) bool { ch := choices[t]; return ch != nil && ch.Class == ClassIgnore }
-	var ignoredList []string
+	// tables without rows: Ignore (not created) and Structure only (created empty)
+	noRows := func(t string) bool { ch := choices[t]; return ch != nil && !ch.Class.CopiesRows() }
+	var ignoredList, structList []string
 	for _, n := range cat.Names {
-		if ignored(n) {
+		switch ch := choices[n]; {
+		case ch != nil && ch.Class == ClassIgnore:
 			ignoredList = append(ignoredList, n)
+		case ch != nil && ch.Class == ClassStructure:
+			structList = append(structList, n)
 		}
 	}
 
@@ -363,7 +367,7 @@ func runProfile(args []string) int {
 			c.Category, c.Reasons, c.JSONPaths = d.Category, append([]string(nil), d.Reasons...), d.JSONPaths
 		}
 	}
-	masker, err := NewMasker(cat, cols, prof, pol, func(t string) bool { return !ignored(t) }, "pg_temp")
+	masker, err := NewMasker(cat, cols, prof, pol, func(t string) bool { return !noRows(t) }, "pg_temp")
 	if err != nil {
 		return fail(exitSetupFail, "masking: %v", err)
 	}
@@ -431,7 +435,7 @@ func runProfile(args []string) int {
 	log.say("=== Building %s → %s %s %s (owner %s, seed %d) ===", src.Schema, tgt, schemaWord(tgt.Schema), tgt.Schema, owner, seed)
 	start := time.Now()
 	dlogBeginRun("build")
-	plan, rep, res, err := runBackend.build(ctx, src, tgt, srcInfo.VersionNum, owner, ignoredList, x, tr)
+	plan, rep, res, err := runBackend.build(ctx, src, tgt, srcInfo.VersionNum, owner, ignoredList, structList, x, tr)
 	{
 		outcome := "done"
 		if err != nil {
@@ -465,7 +469,7 @@ func runProfile(args []string) int {
 	audit := NewMaskAudit(masker, src, tgt, res.Seed, pol, locale, res, AuditContext{
 		Tables: cat.Names, Choices: choices, VirtualFKs: prof.VirtualFKs, DetectedAt: prof.DetectedAt,
 		PolicyStatus: "the rules were saved with this policy", Total: took, Report: rep, SourceServer: srcInfo.Product,
-		SourceIndexes: SourceIndexAudit(srcIdxCreated),
+		SourceIndexes: SourceIndexAudit(srcIdxCreated), NotValidFKs: NotValidAudit(plan, rep),
 	})
 	if p, err := audit.Write(auditDir); err != nil {
 		log.say("Masking audit report could not be written: %v", err)
@@ -487,7 +491,7 @@ type cliBackend struct {
 	// target checks the target (rights, not the source itself)
 	target func(ctx context.Context, tgt, src ConnSettings, srcInfo ServerInfo) (Checks, error)
 	// build selects, builds and copies, as Build in the window
-	build func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored []string,
+	build func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored, structOnly []string,
 		x *Selector, tr Transformer) (*StructurePlan, *BuildReport, *SelectionResult, error)
 	// selSchema holds the selection tables (pg_temp: the source session's own)
 	selSchema string

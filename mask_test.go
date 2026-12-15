@@ -242,9 +242,171 @@ var _ = Describe("Masking", func() {
 			Expect(keys).To(ConsistOf("customers.id"))
 		})
 
+		It("Set method offers every non-key method that fits at least one column, with the count", func() {
+			methods, fits := bulkMethods(list("customers.email", "orders.order_date", "customers.id"))
+			var names []string
+			for _, m := range methods {
+				names = append(names, m.Name)
+			}
+			Expect(names).To(ContainElements("fake_email", "date_shift", "not_sensitive", "keep"))
+			Expect(names).NotTo(ContainElement("key_map"))
+			Expect(names).NotTo(ContainElement("key_hash"))
+			Expect(fits["not_sensitive"]).To(Equal(3)) // fits a key column too
+			Expect(fits["fake_email"]).To(Equal(1))
+		})
+
+		It("Set method gives the shown columns the method and skips those it does not fit", func() {
+			rules := map[string]ColumnRule{
+				"customers.email":  {Method: "fake_email"},
+				"customers.name":   {Method: "not_sensitive"},
+				"addresses.street": {Method: "lorem"},
+			}
+			plan := planSetMethod(pol, list("customers.email", "customers.name", "addresses.street", "customers.id", "orders.order_date"), rules, "not_sensitive", false)
+			Expect(plan.changed).To(ConsistOf("customers.email", "addresses.street", "customers.id", "orders.order_date"))
+			Expect(plan.same).To(Equal(1))
+			Expect(plan.overwritten).To(Equal(2))
+			Expect(plan.skipped).To(BeEmpty())
+
+			plan = planSetMethod(pol, list("customers.email", "customers.id", "orders.order_date"), rules, "lorem", false)
+			Expect(plan.changed).To(ConsistOf("customers.email"))
+			Expect(plan.skipped).To(ConsistOf("customers.id: key column", "orders.order_date: type date"))
+		})
+
+		It("Set method takes the policy's options when it is the method of the column's category", func() {
+			pol.Categories["email"] = CategoryRule{Method: "fake_email", Options: map[string]any{"domain": "test.invalid"}}
+			plan := planSetMethod(pol, list("customers.email"), nil, "fake_email", false)
+			Expect(plan.set["customers.email"].Options).To(HaveKeyWithValue("domain", "test.invalid"))
+		})
+
+		It("Set method does not offer NULL for a NOT NULL column", func() {
+			plan := planSetMethod(pol, list("orders.order_date"), nil, "null", false)
+			Expect(plan.skipped).To(ConsistOf("orders.order_date: NOT NULL"))
+		})
+
 		It("shortens long lists of names", func() {
 			Expect(nameList([]string{"a", "b", "c"}, 5)).To(Equal("a, b, c"))
 			Expect(nameList([]string{"a", "b", "c", "d"}, 2)).To(Equal("a, b and 2 more"))
 		})
+	})
+})
+
+var _ = Describe("Unique-safe masking on UNIQUE columns", func() {
+	var (
+		c    *Catalog
+		pol  *MaskPolicy
+		cols map[string]*ColInfo
+	)
+
+	BeforeEach(func() {
+		sup := ttable("suppliers", 5000, []string{"id"}, tcol("id", "integer", true),
+			tcol("company_name", "character varying(30)", true), tcol("username", "text", true),
+			tcol("contact_name", "text", true), tcol("code", "text", true), tcol("phone", "text", false),
+			tcol("login_ip", "text", false), tcol("city", "text", false))
+		sup.UniqueKeys = append(sup.UniqueKeys, []string{"company_name"}, []string{"username"},
+			[]string{"contact_name"}, []string{"code"}, []string{"phone"})
+		c = newTestCatalog([]*Table{sup}, nil)
+		pol = testPolicy()
+		cols = DetectColumns(c, pol, nil)
+	})
+
+	suggest := func(id string) string {
+		r, _ := suggestRule(c, pol, cols[id])
+		return r.Method
+	}
+
+	It("detects logins by their exact column name only", func() {
+		Expect(cols["suppliers.username"].Category).To(Equal("username"))
+		Expect(cols["suppliers.login_ip"].Category).NotTo(Equal("username"))
+	})
+
+	It("keeps the own method of a UNIQUE name, company or login column (no key_map)", func() {
+		Expect(suggest("suppliers.company_name")).To(Equal("fake_company"))
+		Expect(suggest("suppliers.username")).To(Equal("fake_username"))
+		Expect(suggest("suppliers.contact_name")).To(Equal("fake_full_name"))
+	})
+
+	It("still gives key_map to a UNIQUE column whose method is bound to a format", func() {
+		Expect(suggest("suppliers.phone")).To(Equal("key_map"))
+	})
+
+	It("numbers equal masked values, grouped on the stem when the column has a length", func() {
+		prof := &Profile{ColumnRules: map[string]ColumnRule{
+			"suppliers.company_name": {Method: "fake_company"}, "suppliers.contact_name": {Method: "fake_full_name"},
+			"suppliers.code": {Method: "type4type"}, "suppliers.city": {Method: "fake_city"},
+		}}
+		m, err := NewMasker(c, cols, prof, pol, func(string) bool { return true }, "fn")
+		Expect(err).NotTo(HaveOccurred())
+
+		company := m.ColumnExpr("suppliers", "company_name", `c."company_name"`)
+		Expect(company).To(ContainSubstring("fn.ptb_nth("))
+		Expect(company).To(ContainSubstring("row_number() OVER (PARTITION BY rtrim(left("))
+		Expect(company).To(ContainSubstring(", 23)) ORDER BY c.\"company_name\"), 'company', 30, "))
+
+		contact := m.ColumnExpr("suppliers", "contact_name", `c."contact_name"`)
+		Expect(contact).To(ContainSubstring("'name', 0, "))
+		Expect(contact).NotTo(ContainSubstring("left("))
+
+		Expect(m.ColumnExpr("suppliers", "code", `c."code"`)).To(ContainSubstring("fn.ptb_fpe("))
+		Expect(m.ColumnExpr("suppliers", "city", `c."city"`)).NotTo(ContainSubstring("ptb_nth")) // not UNIQUE
+
+		Expect(m.Lookup("suppliers.company_name").Note).To(Equal("column is UNIQUE: equal values get a number"))
+		Expect(m.Lookup("suppliers.code").Note).To(Equal("one-to-one: column is UNIQUE"))
+		Expect(m.Lookup("suppliers.code").Effective).To(HaveKeyWithValue("unique", "one-to-one"))
+	})
+
+	It("adds a counter to every value when the rule asks for it, also on a column that is not UNIQUE", func() {
+		prof := &Profile{ColumnRules: map[string]ColumnRule{
+			"suppliers.city":         {Method: "fake_city", Options: map[string]any{"counter": true}},
+			"suppliers.company_name": {Method: "fake_company", Options: map[string]any{"counter": true}},
+		}}
+		m, err := NewMasker(c, cols, prof, pol, func(string) bool { return true }, "fn")
+		Expect(err).NotTo(HaveOccurred())
+		city := m.ColumnExpr("suppliers", "city", `c."city"`)
+		Expect(city).To(ContainSubstring("fn.ptb_counter("))
+		Expect(city).To(ContainSubstring("row_number() OVER (ORDER BY fn.ptb_u(ptbk.k, 'counter', "))
+		Expect(city).To(ContainSubstring("length((count(*) OVER ())::text), 'name', 0)"))
+		company := m.ColumnExpr("suppliers", "company_name", `c."company_name"`)
+		Expect(company).To(ContainSubstring("'company', 30)")) // the counter wins over the numbering
+		Expect(company).NotTo(ContainSubstring("ptb_nth"))
+		Expect(m.Lookup("suppliers.city").Note).To(Equal("counter: every value unique"))
+		Expect(m.Lookup("suppliers.city").Effective).To(HaveKey("counter"))
+	})
+
+	It("shows the notes about uniqueness without a warning sign", func() {
+		Expect(infoNote("counter: every value unique")).To(BeTrue())
+		Expect(infoNote("one-to-one: column is UNIQUE")).To(BeTrue())
+		Expect(infoNote("column is UNIQUE and Fake BSN can produce duplicates: the Build fails and rolls back if one occurs")).To(BeFalse())
+		Expect(infoNote("fallback (birth_date: date_shift does not fit text); counter: every value unique")).To(BeFalse())
+	})
+
+	It("offers the counter only for name, company, address and login methods", func() {
+		Expect(counterAllowed("fake_company", "text")).To(BeTrue())
+		Expect(counterAllowed("fake_username", "text")).To(BeTrue())
+		Expect(counterAllowed("fake_phone", "text")).To(BeFalse())
+		Expect(counterAllowed("type4type", "text")).To(BeFalse())
+		Expect(withCounter(map[string]any{"x": 1}, true)).To(Equal(map[string]any{"x": 1, "counter": true}))
+		Expect(withCounter(map[string]any{"counter": true}, false)).To(BeNil())
+	})
+
+	It("lets Set method give the counter too, only where it fits", func() {
+		list := []*ColInfo{cols["suppliers.city"], cols["suppliers.phone"]}
+		plan := planSetMethod(pol, list, nil, "fake_city", true)
+		Expect(plan.set["suppliers.city"].Options).To(HaveKeyWithValue("counter", true))
+		plan = planSetMethod(pol, list, nil, "type4type", true)
+		Expect(plan.set["suppliers.phone"].Options).NotTo(HaveKey("counter"))
+	})
+
+	It("adds the login detector to a policy file that has none, in memory", func() {
+		dir := GinkgoT().TempDir()
+		p := DefaultPolicy()
+		p.NameDetectors = p.NameDetectors[1:] // an older file: no username detector
+		Expect(p.Save(dir + "/old.json")).To(Succeed())
+		q, err := LoadPolicy(dir, "old")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.NameDetectors[0].Category).To(Equal("username"))
+		Expect(q.Extended).To(HaveLen(1))
+		r, err := LoadPolicy(dir, "default") // written with the defaults: has it already
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Extended).To(BeEmpty())
 	})
 })

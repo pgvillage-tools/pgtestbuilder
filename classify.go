@@ -9,14 +9,18 @@ import (
 type Class string
 
 const (
-	ClassFull    Class = "full"
-	ClassDriving Class = "driving"
-	ClassFollow  Class = "follow"
-	ClassParent  Class = "parent" // parent only: rows only as parents of selected rows, never as their children
-	ClassIgnore  Class = "ignore"
+	ClassFull      Class = "full"
+	ClassDriving   Class = "driving"
+	ClassFollow    Class = "follow"
+	ClassParent    Class = "parent"    // parent only: rows only as parents of selected rows, never as their children
+	ClassStructure Class = "structure" // structure only: created in the target, without rows
+	ClassIgnore    Class = "ignore"
 )
 
-var classOrder = []Class{ClassFull, ClassDriving, ClassFollow, ClassParent, ClassIgnore}
+var classOrder = []Class{ClassFull, ClassDriving, ClassFollow, ClassParent, ClassStructure, ClassIgnore}
+
+// CopiesRows: the class copies rows (not Structure only or Ignore).
+func (c Class) CopiesRows() bool { return c != ClassStructure && c != ClassIgnore }
 
 func (c Class) Label() string {
 	switch c {
@@ -28,6 +32,8 @@ func (c Class) Label() string {
 		return "Ignore"
 	case ClassParent:
 		return "Parent only"
+	case ClassStructure:
+		return "Structure only"
 	default:
 		return "Follow"
 	}

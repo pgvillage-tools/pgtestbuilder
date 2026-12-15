@@ -106,8 +106,8 @@ func NewSelector(c *Catalog, g *Graph, p *Profile, choices map[string]*TableChoi
 	driving := 0
 	for _, n := range c.Names {
 		ch := choices[n]
-		if ch == nil || ch.Class == ClassIgnore {
-			continue
+		if ch == nil || !ch.Class.CopiesRows() {
+			continue // Ignore and Structure only: no rows, no selection
 		}
 		t := c.Tables[n]
 		st := &selTable{Name: n, Class: ch.Class, Percent: ch.Percent,
@@ -518,6 +518,7 @@ type SelectionResult struct {
 	Tables     map[string]*TableResult
 	Order      []string
 	Ignored    []string // ignored tables
+	Structure  []string // Structure only tables (created empty)
 	Notices    []Notice
 	DownRounds int
 	UpRounds   int
@@ -595,13 +596,36 @@ func (r *SelectionResult) Totals() (selected, source int64) {
 	return
 }
 
+// noParentNotice: n selected rows of e.Child point to a table that gets no rows
+// (Ignore, or Structure only).
+func (x *Selector) noParentNotice(e *Edge, n int64) string {
+	kind := "foreign key"
+	if e.Virtual {
+		kind = "virtual foreign key"
+	}
+	if ch := x.choices[e.Parent]; ch != nil && ch.Class == ClassStructure {
+		if e.Virtual {
+			return fmt.Sprintf("%s rows point to Structure only table %s (%s %s): copied unchanged, the reference will point to nothing",
+				fmtCount(n), e.Parent, kind, e.Name)
+		}
+		return fmt.Sprintf("%s rows point to Structure only table %s (%s %s): copied unchanged; the foreign key is created NOT VALID (new rows are checked)",
+			fmtCount(n), e.Parent, kind, e.Name)
+	}
+	return fmt.Sprintf("%s rows point to ignored table %s (%s %s): copied unchanged, the reference will point to nothing",
+		fmtCount(n), e.Parent, kind, e.Name)
+}
+
 // Run fills the key tables (which must exist and be empty) and returns the result.
 func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, error) {
 	start := time.Now()
 	res := &SelectionResult{Seed: x.Seed, Tables: map[string]*TableResult{}, Order: x.Order}
 	for _, n := range x.cat.Names {
 		if x.Tables[n] == nil {
-			res.Ignored = append(res.Ignored, n)
+			if ch := x.choices[n]; ch != nil && ch.Class == ClassStructure {
+				res.Structure = append(res.Structure, n)
+			} else {
+				res.Ignored = append(res.Ignored, n)
+			}
 		}
 	}
 	step := ""
@@ -878,13 +902,7 @@ func (x *Selector) Run(ctx context.Context, db SQLRunner) (*SelectionResult, err
 			return nil, err
 		}
 		if v[0] > 0 {
-			kind := "foreign key"
-			if e.Virtual {
-				kind = "virtual foreign key"
-			}
-			res.Notices = append(res.Notices, Notice{e.Child, fmt.Sprintf(
-				"%s rows point to ignored table %s (%s %s): copied unchanged, the reference will point to nothing",
-				fmtCount(v[0]), e.Parent, kind, e.Name)})
+			res.Notices = append(res.Notices, Notice{e.Child, x.noParentNotice(e, v[0])})
 		}
 	}
 	// (first, so the hint leads the notes of its table)

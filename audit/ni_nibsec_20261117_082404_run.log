@@ -1,4 +1,0 @@
-08:24:04  pgTestBuilder dev: run /Volumes/ClaudeData/pgTestBuilder/profiles/refresh_tst.json
-08:24:04  Masking policy /Volumes/ClaudeData/pgTestBuilder/policies/default.json (fingerprint c4a4b65140c7): the rules were saved with this policy
-08:24:04  STOPPED: no line in /Users/robert/.pgpass for the source 192.168.178.140:5432/nibble user postgres (host:port:database:user:password)
-08:24:04  Exit code 4: arguments, profile, password file, connection or target check; nothing was written

@@ -3,7 +3,7 @@
 Desktop tool (Go + Fyne, same style as pgdemo) that copies a **referentially sane subset**
 of a PostgreSQL schema into a new schema, for building test databases.
 
-Status (version 1.4.1, 2026-11-27): all 6 stages of this design built and tested (up to 14 million
+Status (version 1.4.3, 2026-12-11): all 6 stages of this design built and tested (up to 14 million
 source rows, see README: Performance). Built since, on top of this design: masking of personal
 data with an audit report (MASKING.md), the command line (`run`), packages for macOS, Windows and
 Linux, locale files and a shared data folder per computer (see section 13). Open work is in TODO.md.
@@ -56,6 +56,7 @@ Every table in the source schema gets one class:
 | **Driving X %** | Copy X % of the rows; the start of the selection |
 | **Follow** | Rows are copied because they belong to (child) or are needed by (parent) selected rows |
 | **Parent only** | Only the rows that other selected rows point to (parents); never gets children of selected rows (1.4.1, never suggested) |
+| **Structure only** | Created in the target with its whole structure, no rows; foreign keys to it from copied tables are created NOT VALID (1.4.2, never suggested) |
 | **Ignore** | Never copied – no structure, no data |
 
 ### Suggestion (the tool proposes, the user decides)
@@ -301,7 +302,7 @@ Go module with Fyne 2.8.2 and pgx 5 (same as pgdemo). README.md lists every file
 
 Built after these stages: masking M1–M5 (MASKING.md §9), audit report with template and PDF,
 command line, packages, releases 1.0.0 (2026-11-16), 1.0.1 and 1.1.0 (2026-11-18), 1.2.0
-(2026-11-19), 1.2.1 (2026-11-23), 1.3.0 and 1.4.0 (2026-11-25), 1.4.1 (2026-11-27).
+(2026-11-19), 1.2.1 (2026-11-23), 1.3.0 and 1.4.0 (2026-11-25), 1.4.1 (2026-11-27), 1.4.2 and 1.4.3 (2026-12-11).
 
 ## 12. Open points for later
 
@@ -336,4 +337,9 @@ command line, packages, releases 1.0.0 (2026-11-16), 1.0.1 and 1.1.0 (2026-11-18
 | About window with the Nibbler animation (`internal/nibbler`, shared with QNibbler), Help menu (1.4.0) | README.md |
 | Table class *Parent only*: no "down" steps into the table, only its rows as parents of selected rows (1.4.1) | README.md, section 3 |
 | Where the rows come from: rows per relationship in the Preview, hint "consider Parent only" (1.4.1) | README.md |
+| Table class *Structure only*: created empty, foreign keys to it NOT VALID (1.4.2) | README.md |
+| Masking tab: Set method for shown columns, Reset to suggestions, No masking for shown columns (1.4.2) | README.md |
+| Reachability check on the Tables tab: Follow / Parent only tables no driving table reaches (1.4.2) | README.md |
+| Ginkgo tests: 138 specs without a database (1.4.2), 147 (1.4.3) | README.md: Tests |
+| Unique-safe masking on UNIQUE columns, the counter option, fake_username (1.4.3) | MASKING.md §4 |
 | Temporary source indexes only below a 2% share of the child table, from the last Calculate or estimated from the classes; share and step time in the window (1.4.1) | README.md |

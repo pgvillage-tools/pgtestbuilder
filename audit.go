@@ -17,8 +17,9 @@ import (
 type MaskAudit struct {
 	Time              time.Time      `json:"time"`
 	Source            string         `json:"source"`
-	SourceServer      string         `json:"source_server"`  // product as version() reports it
-	SourceIndexes     string         `json:"source_indexes"` // temporary source indexes of this run ("none" or the list)
+	SourceServer      string         `json:"source_server"`          // product as version() reports it
+	SourceIndexes     string         `json:"source_indexes"`         // temporary source indexes of this run ("none" or the list)
+	NotValidFKs       string         `json:"not_valid_foreign_keys"` // foreign keys to Structure only tables ("none" or the list)
 	SourceSchema      string         `json:"source_schema"`
 	Target            string         `json:"target"`
 	TargetSchema      string         `json:"target_schema"`
@@ -97,6 +98,7 @@ type AuditContext struct {
 	PolicyStatus  string        // see appUI.policyStatus
 	SourceServer  string        // ServerInfo.Product of the source
 	SourceIndexes string        // SourceIndexAudit of the indexes created for this run
+	NotValidFKs   string        // NotValidAudit of the Build
 	Total         time.Duration // whole Build (0 = unknown)
 	Report        *BuildReport  // phases, steps and copies of the Build (nil = no timing)
 }
@@ -125,8 +127,8 @@ func NewMaskAudit(m *Masker, src, tgt ConnSettings, seed uint64, pol *MaskPolicy
 		Seed: seed, PolicyFingerprint: policyFingerprint(pol), Locale: locale,
 		BuildKey: "random, for this Build only; not stored", OSUser: osUser(),
 		DetectedAt: ctx.DetectedAt, PolicyStatus: ctx.PolicyStatus, SourceServer: ctx.SourceServer,
-		SourceIndexes: ctx.SourceIndexes,
-		Counts:        m.Counts(), Columns: m.Columns,
+		SourceIndexes: ctx.SourceIndexes, NotValidFKs: ctx.NotValidFKs,
+		Counts: m.Counts(), Columns: m.Columns,
 		VirtualFKs: append([]VirtualFK{}, ctx.VirtualFKs...),
 	}
 	if pol != nil {
@@ -298,6 +300,9 @@ func (a *MaskAudit) Text() string {
 	if a.SourceIndexes != "" {
 		fmt.Fprintf(&b, "Temporary source indexes: %s\n", a.SourceIndexes)
 	}
+	if a.NotValidFKs != "" && a.NotValidFKs != "none" {
+		fmt.Fprintf(&b, "Foreign keys NOT VALID: %s\n", a.NotValidFKs)
+	}
 	fmt.Fprintf(&b, "Target:     %s %s %s\n", a.Target, schemaWord(a.TargetSchema), a.TargetSchema)
 	fmt.Fprintf(&b, "Seed:       %d\n", a.Seed)
 	fmt.Fprintf(&b, "Run by:     %s (operating-system user)\n", dash(a.OSUser))
@@ -366,6 +371,9 @@ func (a *MaskAudit) Text() string {
 		cls := string(t.Class)
 		if t.Class == ClassParent {
 			cls = "parent only"
+		}
+		if t.Class == ClassStructure {
+			cls = "structure only (no rows)"
 		}
 		if t.Class == ClassDriving {
 			cls = fmt.Sprintf("driving %g%%", t.Percent)
@@ -578,6 +586,7 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		{"Source", a.Source + " " + schemaWord(a.SourceSchema) + " `" + a.SourceSchema + "`"},
 		{"Source server", dash(a.SourceServer)},
 		{"Temporary source indexes", dash(a.SourceIndexes)},
+		{"Foreign keys NOT VALID", dash(a.NotValidFKs)},
 		{"Target", a.Target + " " + schemaWord(a.TargetSchema) + " `" + a.TargetSchema + "`"},
 		{"Seed", fmt.Sprint(a.Seed)},
 		{"Run by", dash(a.OSUser) + " (operating-system user)"},
@@ -741,6 +750,9 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		if t.Class == ClassParent {
 			cls = "parent only"
 		}
+		if t.Class == ClassStructure {
+			cls = "structure only (no rows)"
+		}
 		if t.Class == ClassDriving {
 			cls = fmt.Sprintf("driving %g%%", t.Percent)
 		}
@@ -771,6 +783,7 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		"source":              a.Source,
 		"source_server":       a.SourceServer,
 		"source_indexes":      dash(a.SourceIndexes),
+		"not_valid_fks":       dash(a.NotValidFKs),
 		"target":              a.Target,
 		"seed":                fmt.Sprint(a.Seed),
 		"rows_copied":         fmtCount(copied),

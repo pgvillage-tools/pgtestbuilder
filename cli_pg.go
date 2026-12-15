@@ -44,9 +44,9 @@ var runBackend = cliBackend{
 		defer conn.Close(context.Background())
 		return FindSourceIndexes(ctx, conn, cat, x, nil) // shares estimated from the classes
 	},
-	build: func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored []string,
+	build: func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored, structOnly []string,
 		x *Selector, tr Transformer) (*StructurePlan, *BuildReport, *SelectionResult, error) {
-		plan, err := ReadStructurePlan(ctx, src, version, tgt.Schema, owner, ignored)
+		plan, err := ReadStructurePlan(ctx, src, version, tgt.Schema, owner, ignored, structOnly)
 		if err != nil {
 			return nil, nil, nil, err
 		}
