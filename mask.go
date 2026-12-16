@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// The masking engine (stages M2–M4, see MASKING.md). Every masked column becomes a
+// The masking engine (stages M2–M4, see docs/design/masking-design.md). Every masked column becomes a
 // SQL expression in the COPY on the source, so unmasked values never leave the
 // source server. The expressions call small functions that the tool creates as
 // temporary functions in the source session (pg_temp), before the read-only

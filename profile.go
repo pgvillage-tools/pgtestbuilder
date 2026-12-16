@@ -21,7 +21,7 @@ type TableChoice struct {
 	Percent float64 `json:"percent,omitempty"` // only for driving tables
 }
 
-// ColumnRule is the DBA's masking decision for one column (see MASKING.md).
+// ColumnRule is the DBA's masking decision for one column (see docs/design/masking-design.md).
 type ColumnRule struct {
 	Method     string         `json:"method"`
 	Options    map[string]any `json:"options,omitempty"`

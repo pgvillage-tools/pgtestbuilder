@@ -22,7 +22,7 @@ import (
 //
 // Profiles are made and changed in the GUI only; run does exactly what Build
 // does there, with the profile as it was saved. Passwords come from the
-// PostgreSQL password file (.pgpass). See README.md, "Command line".
+// PostgreSQL password file (.pgpass). See docs/usage/cli.md.
 
 // Exit codes of run.
 const (

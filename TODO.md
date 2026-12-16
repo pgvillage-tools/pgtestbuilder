@@ -70,6 +70,44 @@ Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on
    10% (rows needed as parents are always added, "+ N required"). Asked for: where the 100%
    showed, the class before Driving, the detailed log (every class change is logged).
 
+8. **Documentation site** (Robert 2026-12-15, as in pgvillage; built 2026-12-15, on the stick; docs only,
+   no new version: published at the next release)
+   mkdocs-material: `mkdocs.yml`, `docs/`, `docs-requirements.txt`, set up like pgvillage
+   (pgvillage's files in `_ref/` on the stick): theme, features, markdown extensions and the mike
+   version switcher as pgvillage; plugins search, social, tags, privacy (not kroki, gen-files,
+   literate-nav, redirects: pgvillage's own); an explicit nav; logo/favicon from Icon.png.
+   Content moved from README, DESIGN and MASKING into docs/: index, installation, usage (gui,
+   cli, profiles, masking), design (overview, masking design), developer (building, testing),
+   releases. README short with a link to the site; TODO.md stays out of the site.
+   CI: a new `.github/workflows/ci-run-on-pr.yaml` on pgvillage's pattern: test (go vet, go test /
+   Ginkgo, with Fyne's system packages), docs (`mkdocs build --strict`), `CI result` needing both.
+   Publishing: `.github/workflows/build-and-publish-docs.yaml` as pgvillage's, with mike to
+   gh-pages on every release (short tag 1.4.x, alias latest), installing from
+   docs-requirements.txt, mike set-default latest in the workflow, a version input for manual
+   runs. For Robert / an org admin: enable GitHub Pages (source: the gh-pages branch).
+   Checked here with the mkdocs on Robert's machine (1.1.2, no Material, no mike): content, links
+   and nav with --strict; the Material theme and mike only run in CI.
+   Built: docs/ (12 pages, incl. design/performance.md from README "Performance"), mkdocs.yml,
+   docs-requirements.txt, .github/workflows/ci-run-on-pr.yaml + build-and-publish-docs.yaml,
+   README short. build/package.sh puts README, docs/design/masking-design.md (as MASKING.md) and
+   docs/usage/cli.md (as COMMAND_LINE.md) in the packages. Go comments point to docs/.
+   Robert: `git rm DESIGN.md MASKING.md` (their content is in docs/design/); check site_url /
+   repo_url in mkdocs.yml (assumed github.com/pgvillage/pgTestBuilder); Pages on gh-pages (admin);
+   make `CI result` the required check (github-settings). First real check: the docs job in CI.
+
+9. **User manual in the program** (Robert 2026-12-16; built 2026-12-16, on the stick, for the next
+   release). Help › *User manual*, *Masking*, *Command line*, *Documentation site (latest
+   version)*, then About. The docs/ pages and the nav of mkdocs.yml are embedded (go:embed,
+   manual.go): a click writes them as HTML pages to the user's cache folder
+   (pgTestBuilder/manual-<version>) and opens the page in the browser, so no "not found" from a
+   package, the stick or go run (Robert's choice over shipping the pages as QNibbler does).
+   internal/mdhtml: QNibbler's converter, extended (nested lists, note boxes, images, .md links
+   to .html, heading ids as MkDocs, the site nav, a link check). go test checks docs/: every page
+   in the nav, no broken link or heading. 175 specs (147 + 24 mdhtml + 4 nibbler).
+   Tested by Robert 2026-12-16: "it all looks good" (Help items, pages, links). Fixed after his
+   test: the current page under a group (Usage, Design, ...) is highlighted in the menu.
+   Later (QNibbler): use this mdhtml there too ("QNibbler maybe needs a rewrite").
+
 **Released: pgTestBuilder 1.4.3** (frozen 2026-12-11, `releases/pgTestBuilder/1.4.3/`, see
 `RELEASE-1.4.3.md`; 1.4.2 unchanged in `releases/pgTestBuilder/1.4.2/`). In it: unique-safe masking
 on UNIQUE columns, the counter option and fake_username. Checked in the sandbox against

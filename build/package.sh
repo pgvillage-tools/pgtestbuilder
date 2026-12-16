@@ -53,7 +53,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 HOST=$(uname -s)
 LDFLAGS="-s -w -X main.version=$VERSION"
-DOCS="README.md MASKING.md audit/template_example.md"
+# The documentation site lives in docs/; the package gets the pages needed offline
+DOCS="README.md audit/template_example.md"
+DOCS_AS="docs/design/masking-design.md:MASKING.md docs/usage/cli.md:COMMAND_LINE.md"
 # The logo and report template of this folder go into every package (folder
 # audit_default); the app copies them to its audit folder the first time.
 AUDIT_DEFAULTS="audit/logo.png audit/template.md"
@@ -78,6 +80,9 @@ copy_docs() {
 	mkdir -p "$1/docs"
 	for f in $DOCS; do
 		[ -f "$f" ] && cp "$f" "$1/docs/"
+	done
+	for f in $DOCS_AS; do
+		[ -f "${f%%:*}" ] && cp "${f%%:*}" "$1/docs/${f##*:}"
 	done
 	cat > "$1/docs/FIRST_START.txt" <<EOF
 pgTestBuilder $VERSION
@@ -104,7 +109,10 @@ Own layout: see docs/template_example.md and docs/MASKING.md, section 8.
 
 Command line: a profile saved in the window can be run without the window,
 e.g. from cron or the Task Scheduler (pgTestBuilder run --profile <file>
---target <schemas>); see docs/README.md, "Command line".
+--target <schemas>); see docs/COMMAND_LINE.md.
+
+The user manual is in the program: Help > User manual (also online:
+https://pgvillage.github.io/pgTestBuilder).
 EOF
 }
 

@@ -1,0 +1,85 @@
+site_name: pgTestBuilder
+# Check these two URLs against the GitHub organisation and repository name of pgTestBuilder
+site_url: https://pgvillage.github.io/pgTestBuilder
+site_author: Nibble-IT
+site_description: Copies a referentially sane, masked subset of a PostgreSQL schema into a new schema for test databases
+repo_name: pgTestBuilder
+repo_url: https://github.com/pgvillage/pgTestBuilder
+edit_uri: edit/main/docs
+
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  language: en
+  hljs_languages:
+    - yaml
+    - go
+    - bash
+    - sql
+  features:
+    - content.action.edit
+    - navigation.expand
+    - navigation.path
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.indexes
+    - navigation.top
+    - navigation.prune
+    - search.suggest
+    - search.share
+    - toc.follow
+copyright: >
+  Copyright &copy; 2025&ndash;2026 Nibble-IT
+
+extra:
+  version:
+    provider: mike
+    alias: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - toc:
+      title: On this page
+      permalink: true
+      toc_depth: 3
+  - tables
+  - pymdownx.highlight:
+      anchor_linenums: true
+      auto_title: false
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+plugins:
+  - search
+  - social
+  - tags
+  - privacy
+
+# Navigation
+nav:
+  - Getting started: index.md
+  - Installation: installation.md
+  - Usage:
+      - Using the window: usage/gui.md
+      - Masking: usage/masking.md
+      - Command line: usage/cli.md
+      - Profiles and the data folder: usage/profiles.md
+  - Design:
+      - Overview: design/overview.md
+      - Masking design: design/masking-design.md
+      - Performance: design/performance.md
+  - Developers:
+      - Building: developer/building.md
+      - Testing: developer/testing.md
+  - Releases: releases.md

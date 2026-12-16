@@ -73,7 +73,7 @@ type Suggestion struct {
 	Reason    string
 }
 
-// Settings for the suggestion rules (see DESIGN.md, section 3).
+// Settings for the suggestion rules (see docs/design/overview.md, section 3).
 const (
 	smallMinRows  = 100  // a table is "small" with at most max(smallMinRows, ...
 	smallFraction = 0.01 // ... smallFraction of the largest table) rows

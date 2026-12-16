@@ -12,7 +12,7 @@ import (
 
 // A masking policy is shared across databases: which columns count as
 // sensitive (detectors), which method goes with each category, and the default
-// locale for fake values. See MASKING.md.
+// locale for fake values. See docs/design/masking-design.md.
 
 const policyVersion = 1
 

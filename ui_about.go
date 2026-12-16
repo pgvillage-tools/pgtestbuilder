@@ -16,11 +16,18 @@ import (
 	"pgTestBuilder/internal/nibbler"
 )
 
-// mainMenu: only Help → About (as in QNibbler). On macOS it is in the menu bar
-// at the top of the screen, on Windows and Linux a menu row in the window.
+// mainMenu: Help with the user manual (manual.go) and About. On macOS it is in the
+// menu bar at the top of the screen, on Windows and Linux a menu row in the window.
 func (u *appUI) mainMenu() *fyne.MainMenu {
 	return fyne.NewMainMenu(
-		fyne.NewMenu("Help", fyne.NewMenuItem("About pgTestBuilder", u.showAbout)),
+		fyne.NewMenu("Help",
+			fyne.NewMenuItem("User manual", func() { u.openManual(manualStart) }),
+			fyne.NewMenuItem("Masking", func() { u.openManual(manualMasking) }),
+			fyne.NewMenuItem("Command line", func() { u.openManual(manualCLI) }),
+			fyne.NewMenuItem("Documentation site (latest version)", u.onlineManual),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem("About pgTestBuilder", u.showAbout),
+		),
 	)
 }
 

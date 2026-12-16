@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// MaskAudit is the masking report written for every Build (see MASKING.md §8).
+// MaskAudit is the masking report written for every Build (see docs/design/masking-design.md §8).
 // It never contains the Build key or any data value.
 type MaskAudit struct {
 	Time              time.Time      `json:"time"`
