@@ -47,21 +47,27 @@ func (cs Checks) String() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// ServerInfo identifies a server and database. Fingerprint is the same for two
-// connections to the same database (server start time + database oid).
+// ServerInfo identifies a server and database (targetguard.go): the cluster's
+// system_identifier and the database OID are the same for every connection to
+// the same database, also after a restart or a failover to a standby.
 type ServerInfo struct {
 	VersionNum  int
 	Version     string
 	Product     string // version() up to " on ", e.g. "PostgreSQL 18.6" or a fork's own text
 	Database    string
-	Fingerprint string
+	SystemID    string // pg_control_system().system_identifier; "" when the login may not read it
+	DatabaseOID int64
+	Environment string // the database's pgtestbuilder.environment setting ("" = not labelled)
 	Superuser   bool
+	Security    ConnSecurity // 1.5.0: sslmode, encryption, server identity verified (not part of the identity)
 }
 
 // TargetState describes what the target schema looks like now.
 type TargetState struct {
 	SchemaExists bool
-	Objects      int  // tables, views, sequences, ... in the target schema(s)
-	SameDatabase bool // the target is the source database
-	NameClash    bool // ... and a target schema name is a source schema name
+	Objects      int      // tables, views, sequences, ... in the target schema(s)
+	SameDatabase bool     // the target is the source database
+	MaybeSame    bool     // the clusters cannot be identified: treated as the same database
+	NameClash    bool     // ... and a target schema name is a source schema name
+	External     []string // objects in other schemas that DROP SCHEMA ... CASCADE would remove
 }

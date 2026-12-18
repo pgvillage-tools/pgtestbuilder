@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"fyne.io/fyne/v2/theme"
 	"image/color"
 	"math/rand/v2"
 	"net/url"
@@ -72,6 +74,9 @@ func (u *appUI) onStructureSQL() {
 				return
 			}
 			u.log("Structure of " + src.Schema + ": " + plan.Summary())
+			if u.tgtOK && u.tgt.Schema == tgt {
+				plan.External = u.tgtState.External
+			}
 			u.showScript(plan)
 		})
 	}()
@@ -179,10 +184,14 @@ func (u *appUI) onBuild() {
 		return
 	}
 	tgt := u.tgt
+	ext := u.tgtState.External
+	others := "No objects in other schemas depend on it (checked)."
+	if len(ext) > 0 {
+		others = fmt.Sprintf("⚠ %d object(s) in OTHER schemas depend on it and are dropped too (see below).", len(ext))
+	}
 	now := "does not exist yet; it will be created."
 	if u.tgtState.SchemaExists {
-		now = fmt.Sprintf("exists with %d objects.\nEVERYTHING in it is dropped (DROP SCHEMA ... CASCADE),\n"+
-			"including objects in other schemas that depend on it.", u.tgtState.Objects)
+		now = fmt.Sprintf("exists with %d objects.\nEVERYTHING in it is dropped (DROP SCHEMA ... CASCADE).\n%s", u.tgtState.Objects, others)
 	}
 	rows := "Rows: not calculated yet (click Calculate first to see them in Preview)."
 	if r := u.preview.res; r != nil && !u.preview.stale {
@@ -194,8 +203,7 @@ func (u *appUI) onBuild() {
 		confirmName = list[0]
 		what = "Schemas " + tgt.Schema + ":"
 		if u.tgtState.SchemaExists {
-			now = fmt.Sprintf("together have %d objects.\nEVERYTHING in them is dropped (DROP SCHEMA ... CASCADE),\n"+
-				"including objects in other schemas that depend on them.", u.tgtState.Objects)
+			now = fmt.Sprintf("together have %d objects.\nEVERYTHING in them is dropped (DROP SCHEMA ... CASCADE).\n%s", u.tgtState.Objects, others)
 		} else {
 			now = "do not exist yet; they will be created."
 		}
@@ -207,23 +215,128 @@ func (u *appUI) onBuild() {
 	msg := widget.NewLabel(fmt.Sprintf("Target: %s\n%s %s\n\n"+
 		"All objects are rebuilt and the selected rows are copied.\n%s\n\n"+
 		"Everything runs in one transaction:\non an error or Cancel the target stays as it is.\n\n"+
-		"%s\n\n"+
-		"%s", tgt, what, now, rows, u.maskBuildNote(), prompt))
+		"%s", tgt, what, now, rows, u.maskBuildNote()))
+	content := container.NewVBox(msg)
+	if u.tgtState.SameDatabase || u.tgtState.MaybeSame {
+		// BUG-003: code copied into the source database can still reach the source schema
+		same := widget.NewLabel("⚠ Same database as the source: copied functions, views and triggers that still mention the " +
+			"source schema, or build SQL at run time, are listed as warnings in the Log and the audit report " +
+			"(Definitions to review). Structure SQL shows them before the Build.")
+		same.Wrapping = fyne.TextWrapWord
+		content.Add(same)
+	}
+	// the entries stay fixed below the scrolling information, next to the buttons
+	inputs := container.NewVBox()
+	// first what is dropped (and why), then the confirmation: typing the name is the last step
+	reason := widget.NewEntry()
+	if len(ext) > 0 {
+		// objects in other schemas: listed, and only dropped with a stated reason
+		list := widget.NewLabel(strings.Join(ext, "\n"))
+		reason.SetPlaceHolder("why these may be dropped (required; goes into the Log and the audit report)")
+		content.Add(widget.NewLabelWithStyle(fmt.Sprintf("Objects in other schemas that are dropped too (%d):", len(ext)),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		content.Add(sizedBox(container.NewVScroll(list), 110))
+		inputs.Add(widget.NewLabel("Drop them too? Type the reason, or Cancel and remove the dependency first:"))
+		inputs.Add(reason)
+	}
+	// the release check (release.go): problems are listed; fix them first, or
+	// build anyway with a stated reason (the DBA decides, the decision is recorded)
+	rc := u.releaseCheck()
+	override := widget.NewEntry()
+	if !rc.OK() {
+		mode := ""
+		if rc.Strict {
+			mode = ", strict privacy mode"
+		}
+		content.Add(widget.NewLabelWithStyle(fmt.Sprintf("⚠ Release check: %d problem(s)%s:", len(rc.Problems), mode),
+			fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		content.Add(widget.NewLabel("• " + strings.Join(rc.Summary(), "\n• ")))
+		list := widget.NewLabel(strings.Join(rc.Lines(10), "\n"))
+		content.Add(sizedBox(container.NewVScroll(list), 120))
+		inputs.Add(widget.NewLabel("Fix first (Masking tab), or build anyway: type the reason:"))
+		override.SetPlaceHolder("why this Build may go ahead (required; goes into the Log and the audit report)")
+		inputs.Add(override)
+	}
 	typed := widget.NewEntry()
 	typed.SetPlaceHolder(confirmName)
-	d := dialog.NewCustomConfirm("Build target schema", "Build", "Cancel", container.NewVBox(msg, typed), func(ok bool) {
-		if !ok {
+	inputs.Add(widget.NewLabel(prompt))
+	inputs.Add(typed)
+	// a problem is shown here, in the dialog, which stays open
+	problem := widget.NewLabel("")
+	problem.Importance = widget.DangerImportance
+	problem.Wrapping = fyne.TextWrapWord
+	problem.Hide()
+	// not in content: with the release check the content scrolls, and the
+	// message must stay visible next to the buttons
+
+	var d dialog.Dialog
+	cancelBtn := widget.NewButtonWithIcon("Cancel", theme.CancelIcon(), func() { d.Hide() })
+	buildBtn := widget.NewButtonWithIcon("Build", theme.ConfirmIcon(), func() {
+		say := func(text string, focus fyne.Focusable) {
+			problem.SetText(text)
+			problem.Show()
+			u.w.Canvas().Focus(focus)
+		}
+		if len(ext) > 0 && strings.TrimSpace(reason.Text) == "" {
+			say(fmt.Sprintf("Type the reason to drop the %d object(s) in other schemas, or Cancel.", len(ext)), reason)
 			return
 		}
-		if strings.TrimSpace(typed.Text) != confirmName {
-			dialog.ShowError(fmt.Errorf("the typed name %q is not %q: nothing was done", strings.TrimSpace(typed.Text), confirmName), u.w)
+		if !rc.OK() && strings.TrimSpace(override.Text) == "" {
+			say("Type the reason to build despite the release check, or Fix first.", override)
 			return
+		}
+		if got := strings.TrimSpace(typed.Text); got != confirmName {
+			if got == "" {
+				say(fmt.Sprintf("Type %s to confirm.", confirmName), typed)
+			} else {
+				say(fmt.Sprintf("The typed name %q is not %q.", got, confirmName), typed)
+			}
+			return
+		}
+		d.Hide()
+		u.buildDrop = nil
+		u.buildOverride = ""
+		if !rc.OK() {
+			u.buildOverride = strings.TrimSpace(override.Text)
+			u.log(fmt.Sprintf("Build: release check %d problem(s), built anyway by %s: %s\n%s", len(rc.Problems), osUser(),
+				u.buildOverride, strings.Join(rc.Lines(0), "\n")))
+		}
+		if len(ext) > 0 {
+			why := strings.TrimSpace(reason.Text)
+			u.buildDrop = &dropDecision{Objects: append([]string(nil), ext...), Reason: why}
+			u.log(fmt.Sprintf("Build: %d object(s) in other schemas are dropped too, accepted by %s: %s\n%s", len(ext), osUser(), why, strings.Join(ext, "\n")))
 		}
 		u.runBuild()
-	}, u.w)
-	d.Resize(fyne.NewSize(620, 420))
+	})
+	buildBtn.Importance = widget.HighImportance
+	typed.OnSubmitted = func(string) { buildBtn.OnTapped() }
+	buttons := container.NewHBox(cancelBtn)
+	if !rc.OK() {
+		buttons.Add(widget.NewButton("Fix first", func() {
+			d.Hide()
+			u.tabs.SelectIndex(2) // Masking
+		}))
+	}
+	buttons.Add(buildBtn)
+	d = dialog.NewCustomWithoutButtons("Build target schema",
+		container.NewBorder(nil, container.NewVBox(inputs, problem, container.NewCenter(buttons)), nil, nil, container.NewVScroll(content)), u.w)
+	h := float32(460)
+	if len(ext) > 0 {
+		h += 220
+	}
+	if !rc.OK() {
+		h += 300
+	}
+	d.Resize(fyne.NewSize(700, min(h, 900)))
 	d.Show()
-	u.w.Canvas().Focus(typed)
+	switch {
+	case len(ext) > 0:
+		u.w.Canvas().Focus(reason)
+	case !rc.OK():
+		u.w.Canvas().Focus(override)
+	default:
+		u.w.Canvas().Focus(typed)
+	}
 }
 
 // buildSeed: the Seed field, else the seed of a current preview (so the build
@@ -265,6 +378,15 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 	if masker.Active() {
 		tr = masker
 	}
+	reg, err := loadTargetRegistry(u.registryDir())
+	if err != nil {
+		dialog.ShowError(fmt.Errorf("registered test targets: %w; nothing was done", err), u.w)
+		return
+	}
+	guard := &BuildGuard{Source: u.srcInfo, Target: u.tgtInfo, SrcSchemas: u.src.SchemaList(), Tgt: u.tgt, Registry: reg, DropBy: osUser()}
+	if dd := u.buildDrop; dd != nil {
+		guard.External, guard.DropReason = dd.Objects, dd.Reason
+	}
 	pol, locale := u.policy, u.maskLocale()
 	src, version, tgt, owner, ignored, structOnly := u.src, u.srcInfo.VersionNum, u.tgt, u.src.User, u.ignoredTables(), u.structureTables()
 	srcProduct := u.srcInfo.Product
@@ -282,11 +404,16 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 	for _, w := range masker.Warnings() {
 		u.log("Masking warning: " + w)
 	}
-	if st := u.policyStatus(); u.prof.PolicyFingerprint != policyFingerprint(u.policy) && st != "" {
-		u.log("Masking warning: " + st + " (see the Masking tab; the audit report notes it)")
+	rc := CheckRelease(releaseInput{cat: u.cat, masker: masker, prof: u.prof, pol: u.policy,
+		copied: func(t string) bool { return !u.tableGetsNoRows(t) }, newProfile: u.profNew})
+	for _, w := range rc.Warnings {
+		u.log("Masking warning: " + w)
 	}
-	if u.prof.DetectedAt == nil {
-		u.log("Masking warning: Detect has never been run for this source; columns that are only recognisable by their content may be copied unmasked")
+	releaseAudit := rc.Audit(osUser(), u.buildOverride)
+	diag := u.diagnosticPath() // diagnostic logging on at the start of the Build
+	profSaved := u.prof.SavedText()
+	if u.dirty {
+		profSaved = strings.TrimPrefix(profSaved+"; built with unsaved changes", "; ")
 	}
 	start := time.Now()
 	x.SetSlowLog(func(s string) { u.log("Slow: " + s) })
@@ -300,7 +427,7 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 			total := float64(len(plan.Pre) + len(plan.Post) + len(plan.Final) + len(plan.Owners) +
 				len(plan.Tables) + len(x.Order) + 6)
 			n := 0.0
-			rep, res, err = BuildWithData(ctx, src, tgt, plan, x, tr, func(s string) {
+			rep, res, err = BuildWithData(ctx, src, tgt, plan, x, tr, guard, func(s string) {
 				n++
 				fyne.Do(func() {
 					u.status.SetText(s)
@@ -342,11 +469,21 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 				u.progress.SetValue(0)
 				u.status.SetText("Build failed")
 				u.log("Build failed, the target was not changed: " + err.Error())
-				dialog.ShowError(fmt.Errorf("the build failed and was rolled back; the target was not changed.\n\n%w", err), u.w)
+				var ee *ExternalError
+				if errors.As(err, &ee) {
+					// new objects in other schemas since the target check: the next
+					// Build confirmation lists them all, to decide again
+					u.tgtState.External = append(append([]string(nil), u.tgtState.External...), ee.Objects...)
+					dialog.ShowError(fmt.Errorf("the build stopped before changing anything.\n\n%s\n\nClick Build again to review them.", capFirst(err.Error())), u.w)
+					break
+				}
+				dialog.ShowError(fmt.Errorf("the build failed and was rolled back; the target was not changed.\n\n%s", capFirst(err.Error())), u.w)
 			default:
 				u.progress.SetValue(1)
-				u.tgtState = TargetState{SchemaExists: true, Objects: plan.Counts["table"] + plan.Counts["partition"] +
-					plan.Counts["view"] + plan.Counts["materialized view"] + plan.Counts["sequence"]}
+				u.buildDrop = nil
+				u.tgtState = TargetState{SchemaExists: true, SameDatabase: u.tgtState.SameDatabase, MaybeSame: u.tgtState.MaybeSame,
+					Objects: plan.Counts["table"] + plan.Counts["partition"] +
+						plan.Counts["view"] + plan.Counts["materialized view"] + plan.Counts["sequence"]}
 				took := time.Since(start).Round(time.Millisecond)
 				sel, srcRows := res.Totals()
 				u.preview.setResult(res) // Preview now shows exactly what was copied
@@ -360,6 +497,11 @@ func (u *appUI) runBuildWith(x *Selector, seed uint64) {
 					Tables: u.cat.Names, Choices: u.choices, VirtualFKs: u.prof.VirtualFKs, DetectedAt: u.prof.DetectedAt,
 					PolicyStatus: u.policyStatus(), Total: took, Report: rep, SourceServer: srcProduct,
 					SourceIndexes: srcIdxNote, NotValidFKs: NotValidAudit(plan, rep),
+					SourceIdentity: guard.Source.IdentityText(), TargetIdentity: guard.Target.IdentityText(), ExternalDropped: guard.DropAudit(),
+					ReleaseCheck: releaseAudit, DiagnosticLog: diag,
+					ProfileSaved:     profSaved,
+					SourceConnection: guard.Source.Security.AuditText(), TargetConnection: guard.Target.Security.AuditText(),
+					Logins: loginsAudit(src, tgt, guard.Source, guard.Target, u.superuserBy),
 				})
 				if path, err := audit.Write(u.auditDir()); err != nil {
 					u.log("Masking audit report could not be written: " + err.Error())

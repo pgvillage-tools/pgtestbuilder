@@ -818,8 +818,12 @@ func (a *LogAnalysis) WriteReport(dir string) (string, error) {
 	if err := mkdirData(dir); err != nil {
 		return "", err
 	}
-	base := filepath.Join(dir, strings.TrimSuffix(filepath.Base(a.Path), filepath.Ext(a.Path))+"_analysis")
-	md := a.Markdown()
+	base, err := safeJoin(dir, strings.TrimSuffix(filepath.Base(a.Path), filepath.Ext(a.Path))+"_analysis")
+	if err != nil {
+		return "", err
+	}
+	// filtered as a normal log, also when a diagnostic log was analysed (DATA-003)
+	md := filterReportText(a.Markdown())
 	if err := writeDataFile(base+".md", []byte(md)); err != nil {
 		return "", err
 	}

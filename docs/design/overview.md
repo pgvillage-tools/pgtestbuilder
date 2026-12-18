@@ -167,8 +167,17 @@ Temp tables disappear when the session ends.
 - Definitions come from the catalog (`pg_get_indexdef`, `pg_get_constraintdef`,
   `pg_get_viewdef`, `pg_get_functiondef`, `pg_get_triggerdef`, …); table DDL is built from
   `pg_attribute` etc. No dependency on `pg_dump`.
-- The **schema name is rewritten** (source → target) in all definitions; function bodies are
-  text, so they get a search-and-replace and a warning.
+- The **schema name is rewritten** (source → target) in all definitions, with a small SQL lexer
+  (1.5.0, `sqllex.go`): identifiers (plain and quoted), literals (`'…'`, `E'…'`, `$$…$$` and
+  `$tag$…$tag$`, function bodies lexed again as code) and comments (`--`, nested `/* */`) are told
+  apart. Only an identifier *src* followed by `.` is replaced; literals only in `SET search_path`
+  and `'src'::regnamespace`; comments never. `IF v_app = 'nibble'` therefore keeps its meaning.
+  Afterwards every copied function, view, trigger, rule and policy is checked: what still
+  mentions a source schema (a literal, a name in another context), and functions with dynamic
+  SQL (`EXECUTE`, `format(`, `quote_ident(`, `dblink`), whose schema names cannot be rewritten,
+  are warnings in the Log, the Structure SQL window and the audit report (*Definitions to
+  review*). In the source database such code can still reach the source schema: the DBA checks
+  them; they are not a release-check problem.
 - Anything **outside the schema** (extensions, roles, other schemas) is ignored: not checked,
   not created. Missing things make the copy fail with a clear error and a rollback.
 
@@ -343,3 +352,4 @@ command line, packages, releases 1.0.0 (2026-11-16), 1.0.1 and 1.1.0 (2026-11-18
 | Ginkgo tests: 138 specs without a database (1.4.2), 147 (1.4.3) | [Testing](../developer/testing.md) |
 | Unique-safe masking on UNIQUE columns, the counter option, fake_username (1.4.3) | [Masking design §4](masking-design.md#4-methods) |
 | Temporary source indexes only below a 2% share of the child table, from the last Calculate or estimated from the classes; share and step time in the window (1.4.1) | [Usage](../usage/gui.md) |
+| Safety of the target (code review 2026-12): identity by cluster system_identifier and database OID, checked again inside the Build transaction; environment label (production refused); registered test targets (targets.json); objects in other schemas listed and only dropped with a reason (GUI) or --drop-dependents (CLI, exit code 5); one advisory lock per target schema and a 30-second lock wait for the DROP; the role check on PostgreSQL 15 (1.5.0) | [Usage](../usage/gui.md), [Command line](../usage/cli.md) |

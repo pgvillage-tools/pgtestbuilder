@@ -4,7 +4,7 @@ Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on
 
 ## Open
 
-1. **Certificates for the command line** (future)
+1. **Certificates for the command line** (future; now part of item 14, SEC-005)
    Log in with a client certificate instead of a password (sslmode, sslcert, sslkey,
    sslrootcert in the profile: only paths, no secrets).
 
@@ -51,6 +51,8 @@ Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on
      (`ui_maskbulk.go`, no change in behaviour). README section "Tests".
    - Phase 2, with a database (right after phase 1): selection and Build against a real
      PostgreSQL, skipped when no test database is set.
+     Now needed for item 19 (BUG-001): in CI against PostgreSQL 15–18; skip or fail only
+     remains a question for go test locally.
 
 6. **Masking tab: is "No masking..." still needed?** (Robert 2026-12-11, to decide after some runs)
    Next to Set method (1.4.2). Keep / Not sensitive are documented decisions (audit: "Kept by the
@@ -91,9 +93,10 @@ Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on
    docs-requirements.txt, .github/workflows/ci-run-on-pr.yaml + build-and-publish-docs.yaml,
    README short. build/package.sh puts README, docs/design/masking-design.md (as MASKING.md) and
    docs/usage/cli.md (as COMMAND_LINE.md) in the packages. Go comments point to docs/.
-   Robert: `git rm DESIGN.md MASKING.md` (their content is in docs/design/); check site_url /
-   repo_url in mkdocs.yml (assumed github.com/pgvillage/pgTestBuilder); Pages on gh-pages (admin);
-   make `CI result` the required check (github-settings). First real check: the docs job in CI.
+   Done by Robert 2026-12-16: `git rm DESIGN.md MASKING.md` (content in docs/design/), site_url
+   and repo_url in mkdocs.yml checked (github.com/pgvillage/pgTestBuilder). Still open: GitHub
+   Pages on the gh-pages branch (org admin); `CI result` as the required check (github-settings).
+   First real check: the docs job in CI.
 
 9. **User manual in the program** (Robert 2026-12-16; built 2026-12-16, on the stick, for the next
    release). Help › *User manual*, *Masking*, *Command line*, *Documentation site (latest
@@ -107,6 +110,455 @@ Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on
    Tested by Robert 2026-12-16: "it all looks good" (Help items, pages, links). Fixed after his
    test: the current page under a group (Usage, Design, ...) is highlighted in the menu.
    Later (QNibbler): use this mdhtml there too ("QNibbler maybe needs a rewrite").
+
+## After the freeze of 1.5.0 (frozen 2026-12-18 on Robert's request)
+
+Frozen before all tests were done (listed in RELEASE-1.5.0.md); a problem found becomes 1.5.1.
+Still to do:
+- Robert tests: the audit report of a Build (rows Logins, Source/Target connection, Profile
+  saved, Diagnostic logging; section Definitions to review); group 2 tests 4-8 (JSON method
+  window with allowlist, partially masked status, Set method "Only columns without a rule",
+  strict mode "strict_privacy": true, CLI exit 2 / 3); groups 3/4 (Keep refused in the window,
+  Structure SQL on nibsec, diagnostic logging and the question at closing, CLI --log diagnostic,
+  an odd target schema name); SSL verify-full (needs a server certificate; else check the ⚠);
+  the checks window growing with Show all.
+- PostgreSQL 15 (test 9): Robert's tester, with a package built as 1.4.90.
+- Done at the freeze (Claude): build/VERSION 1.5.0, releases/pgTestBuilder/1.5.0/ with
+  RELEASE-1.5.0.md, the source archive and SHA256SUMS; docs/releases.md; AUDIT-2026-12.md
+  statuses. Robert 2026-12-18: the three packages built, SHA256SUMS of all five files checked
+  OK; still to do: git.
+- CI matrix PostgreSQL 15-18 (item 5 phase 2), promised to the auditor for BUG-001.
+
+## Code review findings (2026-12-18)
+
+Group 2 built 2026-12-18 (items 10, 15, 16). Changed: release.go (new), release_test.go (new),
+audit.go, cli.go, detect.go, mask.go, pg.go, policy.go, profile.go, ui.go, ui_build.go,
+ui_maskbulk.go, ui_masking.go; docs design/masking-design.md, developer/testing.md, usage/cli.md,
+usage/gui.md, usage/masking.md. Tests to do by Robert: release check in the Masking summary; Keep
+without a reason; Build with problems (Fix first / override reason, audit "Release check" line);
+JSON method modes and allowlist; "partially masked" status; Set method "Only columns without a
+rule"; strict mode via "strict_privacy": true; CLI exit 2 / 3.
+Fix during Robert's test (2026-12-18): the policy change window missed a JSON rule moving from
+"all strings" to the allowlist (compared method names only; now ruleKey, policydiff.go,
+policydiff_test.go, 221 specs); the status said "partially masked" twice (ui_masking.go).
+Also from Robert's test: the Build confirmation's red line and schema field stayed out of view
+(now fixed below the scrolling part); the release-check box of the audit template shows
+{{release_check}} (audit/template.md, old one in template_before_release.md).
+
+Groups 3 and 4 built 2026-12-18 in one "big build" (Robert), with the small fixes from the group 2
+test (Keep refused with a red line inside the method windows, a "Reason" label, JSON option text
+"allowlist: none (every value replaced)"). Items 13 (light measures), 14, 17, 18, 21, 22: built, to
+test by Robert. 252 specs, vet OK (linux, windows, darwin); the lexer rewriting also checked in the
+sandbox PostgreSQL 16 (function, trigger and view rebuilt: the trigger writes into the target,
+the literal logic unchanged, dynamic SQL listed). New files: safefile.go, logfilter.go, connsec.go,
+sqllex.go, ui_form.go, fileperm_unix.go, fileperm_windows.go and their specs. Deviations from the
+design, confirmed by Robert 2026-12-18:
+- the Diagnostic tick box is in the Log tab (next to the detailed log's file), not under
+  "Detailed log to file" in the bottom bar (no room there);
+- the Build confirmation does not list the leftovers itself (the structure is read only during
+  the Build): for a target in the source database it says where they are (Log, audit report,
+  Structure SQL before the Build).
+Tests to do by Robert: see the list in the chat of 2026-12-18 (group 3/4).
+
+23. **Superuser logins** (Robert 2026-12-18, design agreed; built 2026-12-18, to test by Robert,
+    release 1.5.0): a superuser source or target login gives a ⚠ in the checks and a window after
+    connecting: Continue as superuser (recorded: Log, audit row "Logins"), Show example script,
+    Cancel. The script (superuser.go) creates one login pgtestbuilder with only the rights needed
+    (CONNECT, TEMP, USAGE, SELECT on the source; CREATE, TEMP and ownership of the target schemas;
+    optional EXECUTE on pg_control_system()); the same role on a separate target server, as the
+    copied objects get the source login as owner (no role membership: the same on 15 and 16+).
+    Checked in the sandbox PostgreSQL 16: no superuser, reads the source, rebuilds the owned
+    target, cannot change the source. CLI: the ⚠ line and the audit row, no stop. 257 specs.
+    With it (Robert 2026-12-18, tested): the checks window shows warnings and errors first and
+    folds the passed checks into one line (Show all); no window when every check passed; the SSL
+    and superuser check lines made short (ui_checks.go). 258 specs.
+
+Build order agreed 2026-12-18: (1) safety of the target: items 12, 11, 20, 19; (2) the shared
+release check, item 10, with 15 and 16 on top; (3) logging and file names, items 17 and 18;
+(4) SSL, item 14, item 21 and the cleanup, item 22.
+
+**Group 1 built 2026-12-18** (items 11, 12, 19, 20): new targetguard.go (identity, environment
+label, objects in other schemas, targets.json, BuildGuard checked inside the Build transaction);
+checks.go, pg.go (checkTarget, BuildWithData, BuildTarget), build.go (lock per schema,
+lock_timeout, guard before the DROP), cli.go / cli_pg.go (--drop-dependents, exit code 5),
+ui_build.go (confirmation with the objects and a reason), ui_login.go, ui.go, ui_masking.go,
+audit.go (source/target identity, objects dropped: {{source_identity}}, {{target_identity}},
+{{external_dropped}}), ddl.go (Structure SQL comment). Docs: usage gui, cli, profiles
+(targets.json), design overview, masking design §8, testing. 194 specs (166 + 24 + 4), the
+19 new ones in targetguard_test.go. The SQL tested on PostgreSQL 16 in the sandbox: the
+dependency query gives exactly the external part of DROP SCHEMA ... CASCADE's own list (views,
+view chains, FKs, defaults, column of an enum type, functions, triggers, policies, partitions;
+objects between target schemas not counted); serverInfo with and without the right to
+pg_control_system() (no failed transaction); the locks with two sessions (overlap stops, separate
+sets and another database do not); lock_timeout. Version review: no other SQL needs 16 or newer
+(regexp_substr needs 15).
+To test by Robert: target check (identity lines, a view in another schema on the target), Build
+with that view (list, reason required, audit report), a second Build into an overlapping set, the
+production label, targets.json, the command line (exit code 5, --drop-dependents), and a target on
+PostgreSQL 15.
+
+Group 1 tested by Robert 2026-12-18 on 10.0.200.110 (PostgreSQL 18.7, his new office server;
+source nibble.nibsec made with pgdemo, target ni_nibsec in the same database):
+- passed: ginkgo -r -v 194 specs; identity lines (cluster 7716563381566598667, nibble oid 17514)
+  for source and target, "same database, different schema"; view public.demovw1 listed in the
+  target check and the Build confirmation, empty reason refused ("nothing was done"), Build with
+  a reason, Log line "accepted by robert: <reason>"; a view made after the confirmation
+  (demovw3) stopped the Build inside the transaction ("since the confirmation, 1 more ...
+  Nothing was changed. Click Build again"); two `run`s at the same second: one built, the other
+  stopped "another Build into schema ni_nibsec is running; nothing was changed", exit code 1.
+- passed (test 5): a psql session holding ACCESS SHARE on ni_nibsec.customers: the Build waited
+  30 s at DROP SCHEMA and stopped "another session is using schema ni_nibsec (waited 30s); close
+  it and try again; nothing was changed", target unchanged.
+- passed (test 6): ALTER DATABASE nibble SET pgtestbuilder.environment = 'production': target
+  check shows "..., environment production" and refuses the target (✗). Label reset afterwards;
+  a normal Build ran fine. Also passed: the label set after an approved target check: the Build
+  stopped inside the transaction ("the target database is labelled production ... nothing was
+  changed").
+- passed (test 7, first half): targets.json with {"allowed": ["otherhost:5432/x/y"]}: target check
+  ✗ "Not a registered test target (/Volumes/ClaudeData/pgTestBuilder/targets.json):
+  10.0.200.110:5432/nibble/ni_nibsec".
+- test 7 second half: targets.json changed to {"allowed": ["10.0.200.110:5432/nibble/ni_*"]};
+  afterwards renamed to targets.json.example (no registry active; the example stays for admins).
+- Decision Robert 2026-12-18 on targets.json: kept for now as an optional guard rail that the DBA
+  group switches on itself (the file in its own data folder); to be reviewed against "the DBA is
+  in charge" once it is in use ("let's see where this leads to"). Alternative discussed: remove it
+  and rely on identity, the re-check in the Build, explicit confirmation and the production label.
+- passed (test 8): run with view public.demovw4: listed, STOPPED with the advice, exit code 5,
+  nothing written; with --drop-dependents: "--drop-dependents: 1 object(s) ... (accepted by
+  robert)", Build in 12 s, exit code 0. Audit report ni_nibsec_20261218_102708 (.txt, .md,
+  .json): source and target identity, "Objects in other schemas dropped: 1 dropped, accepted by
+  robert (--drop-dependents on the command line): view public.demovw4" (checked on the stick).
+- still to test: a target on PostgreSQL 15 (test 9).
+Fixes for the next build (found in Robert's test; all four built 2026-12-18, on the stick, to test):
+- a. Build confirmation layout: the list of objects in other schemas and the reason above the
+  schema-name field (confirm last); an empty reason or a wrong name shown in the dialog itself,
+  which stays open (now it closes and everything must be typed again).
+- b. Error text after "The build stopped before changing anything.": capitalise the first letter
+  of the wrapped message ("Since the confirmation ..."). And no double "not changed" (test 5:
+  "...the target was not changed." above "...; nothing was changed"): the detail without its own
+  "nothing was changed" when the heading already says it; the DROP statement left out of the
+  message for a busy schema (it is in the Log).
+- c. Take the target locks at the start of the Build, before the selection on the source: the
+  losing run now stops only after the whole selection (8 s here, minutes on large schemas) and
+  loads the source for nothing. Open the target transaction and lock first, then select and copy.
+- d. Run log and audit report names only go down to the second: two runs in the same second
+  wrote into the same run log (ni_nibsec_20261218_100809_run.log, opened for appending, lines
+  mixed). Add _2, _3 when the name is taken (as detailLogName does); same for audit reports.
+  Belongs with DATA-004 (item 18), but fixed in the next build.
+  Built: a. the confirmation is its own dialog: text, objects in other schemas, reason, then the
+  schema name last; an empty reason or a wrong name shown in red in the dialog, which stays open
+  (Enter in the name field = Build). b. no "nothing was changed" in the messages themselves (the
+  heading says it), the first letter capitalised in the dialog (capFirst), the busy-schema message
+  without the DROP statement. c. BuildWithData opens the target transaction first: locks (and
+  idle_in_transaction_session_timeout = 0 for that transaction) and the full target check before
+  the selection; both again right before the DROP. d. uniqueBase: run log (with its detailed
+  log) and audit report get _2, _3 when the name of that second is taken. 196 specs (168 + 24 + 4).
+  Files: ui_build.go, targetguard.go, targetguard_test.go, build.go, pg.go, audit.go, cli.go,
+  docs/usage/gui.md, docs/developer/testing.md.
+  Tested by Robert 2026-12-18: a. passed (order, red lines, dialog stays open, Enter builds);
+  b. passed (stop message without double "not changed"; stopped at 0%, before the selection);
+  c. passed (second run stopped at 10:51:59, one second after the start, before the selection);
+  d. FAILED: both runs named the same run log (ni_nibsec_20261218_105158_run.log): a race, both
+  checked "exists?" before either created the file. Fixed 2026-12-18: createUnique claims the
+  name with O_CREATE|O_EXCL (run log: the .log; audit report: the .json), _2, _3 on a clash;
+  spec with 20 goroutines at once (also under -race). 197 specs (169 + 24 + 4). Files:
+  targetguard.go, targetguard_test.go, cli.go, audit.go. Retested by Robert 2026-12-18: two runs
+  at 10:55:09: ni_nibsec_20261218_105509_run.log and ..._run_2.log; the second stopped at
+  10:55:10. Passed. Group 1 with fixes a–d done; open: a target on PostgreSQL 15 (test 9).
+
+10. **SEC-001 – GUI allows copying unmasked data** (review: high; fix agreed with Robert 2026-12-18,
+    built 2026-12-18 (group 2; 218 specs pass), to test by Robert, release 1.5.0)
+    Finding: the CLI stops on sensitive-looking columns without a working rule (exit 2) and on a
+    changed masking policy (exit 3); the GUI only warns (Build confirmation, Log) and builds.
+    Principle kept: the DBA is in charge, always. No hard block; instead every exception is
+    explicit and recorded (the review's own advice: an exception needs a stated reason).
+    Fix:
+    - One shared release check (mask.go, e.g. releaseCheck(masker, profile, policy)) used by
+      GUI and CLI. Problems: sensitive-looking column without a rule; a rule that cannot be
+      applied (type, unknown method, missing locale); policy changed since the profile was
+      saved. Warning only: Detect never run.
+    - GUI: on problems the Build confirmation lists them with *Fix first* (to the Masking tab)
+      or *Build anyway*, which needs a typed reason (required). The reason, OS user and the
+      columns go into the Log and the audit report ("Built with N sensitive-looking columns
+      unmasked, accepted by <user>: <reason>"). Same for a changed policy.
+    - Keep needs a reason (also via Set method...); Keep with a reason is a documented decision
+      and is not a problem for the check (settles the Keep point of item 6).
+    - CLI unchanged: it stops (no one there to give a reason); the DBA decides beforehand in the
+      window (Keep with a reason) and saves the profile.
+    - Answer to "preferably approval": a second person is an organisational step, via the
+      approval table of the audit report.
+    Specs: the shared check (each problem kind, Keep with/without reason, policy change), GUI and
+    CLI giving the same result, the override in the audit report.
+
+11. **SEC-002 – DROP SCHEMA CASCADE can remove objects outside the target** (review: high; fix agreed
+    with Robert 2026-12-18; built 2026-12-18 (group 1), on the stick, to test; release 1.5.0)
+    Finding: Build runs DROP SCHEMA IF EXISTS <target> CASCADE (build.go 166–174); dependent
+    objects in other schemas (views, FKs, column defaults, functions) go too. The confirmation
+    warns in general, but nothing checks which objects are hit.
+    Principle kept: the DBA is in charge; nothing is dropped unseen.
+    Fix:
+    - Dependency check: a query on pg_depend that follows what CASCADE would take (from the
+      objects of the target schemas, recursive, incl. view chains and the view behind its rule),
+      pg_identify_object for kind, schema and name; everything outside the target schemas is
+      listed ("view reporting.v_orders", "FK sales.fk_x on sales.x", "default of sales.x.id").
+      Tested against PostgreSQL 16 in the sandbox (views, chains, FKs, defaults, functions).
+    - Checked twice: at the target check (Log: "N objects in other schemas depend on it") and
+      inside the Build transaction right before the DROP; anything new since the confirmation
+      stops the Build, nothing changed.
+    - GUI: with external objects the Build confirmation lists them: *Cancel* or *Drop them too*
+      with a typed reason (required); reason, OS user and the objects in the Log and the audit
+      report. Without external objects: unchanged.
+    - CLI: stops with exit code 5 and the list, unless --drop-dependents is given (the DBA's
+      decision in advance; recorded in the run log and the audit report).
+    - Registered targets (optional, "production protection"): targets.json in the shared data
+      folder with allowed host:port/database/schema patterns (e.g. 10.0.0.3:5432/nibble_test/ni_*);
+      when present, Build (GUI and CLI) refuses any other target; absent: unchanged. Kept by the
+      administrator, not by the tool.
+    - Structure SQL (ddl.go 1136, text only): a comment above the DROP naming the external
+      objects, if any.
+    Specs: the dependency query (in the sandbox database), the list in the confirmation, the
+    second check in the transaction, exit code 5 and --drop-dependents, targets.json matching.
+
+12. **SEC-003 – Target validation not repeated on the Build connection** (review: high; fix agreed
+    with Robert 2026-12-18; built 2026-12-18 (group 1), on the stick, to test; release 1.5.0)
+    Finding: the "same database" fingerprint is pg_postmaster_start_time() + database OID
+    (pg.go 38–48); the target is checked once per session and the Build opens a new connection
+    (BuildTarget, pg.go 1035) without checking again. A restart, DNS change, PgBouncer routing
+    or failover between check and Build invalidates the check.
+    Found while checking (worse): a restart between the source and the target check changes the
+    fingerprint, so "same database" is missed and the rule "target is not a source schema"
+    (pg.go 205–212) is skipped: with equal names the Build would drop the source schema.
+    Fix:
+    - Identity = system_identifier (pg_control_system(), survives restarts, kept by a promoted
+      standby) + database OID + name, instead of the start time. Readable without special
+      rights (checked on PostgreSQL 16). Fail safe: when it cannot be read, source and target
+      count as possibly the same database, so "not a source schema" always applies.
+    - Checked again inside the Build transaction, before the first destructive statement, on
+      the Build connection itself: same identity as confirmed, target schemas still not source
+      schemas; the same on the Build's source connection. Any difference: stop, nothing
+      changed. Inside the transaction so PgBouncer (transaction mode) gives check and DROP the
+      same server session.
+    - Optional environment label set by the DBA: ALTER DATABASE x SET
+      pgtestbuilder.environment = 'production' | 'test' (read with current_setting(..., true));
+      a Build into a database labelled production is refused; labels in the checks, the Log and
+      the audit report. With targets.json (item 11) this covers "host and port are not enough".
+    - Audit report: source and target identity (cluster identifier, database).
+    Specs: identity equal after a restart (start time differs, system_identifier not), the fail
+    safe, the recheck in the transaction (identity changed → stop), the production label refused.
+
+13. **SEC-004 – Shared profiles can be changed by other users** (review: high; decided with Robert
+    2026-12-18: accepted risk, by design; two light measures built 2026-12-18 (group 4), to test by Robert, release 1.5.0)
+    Finding: the shared data folder (775/664, umask 002) lets every group member change
+    profiles and the policy; a scheduled `run` uses the profile as it is, with the runner's
+    credentials.
+    Answer to the reviewer: working together on shared profiles is a core part of the design.
+    The data folder is meant for one group of equal, trusted DBAs; the organisation confines it
+    to that group, and that group already has full PostgreSQL access (psql) to the databases
+    concerned. A changed profile gives no rights beyond what those users already have (the
+    review itself: "lower risk with only equal, fully trusted DBAs").
+    Not built: approval of run profiles in a private store (proposed, rejected by Robert:
+    against the shared way of working, no real gain).
+    Light measures:
+    - `run` warns in the run log when the profile or the policy is writable by users outside
+      the group (world-writable, or another group), a folder setup against the design.
+    - The profile records who saved it last and when (saved_by, saved_at); the audit report
+      shows it.
+    Specs: the warning (world-writable, other group, fine), saved_by/saved_at saved and loaded,
+    in the audit report.
+
+14. **SEC-005 – SSL default is prefer** (review: medium; fix agreed with Robert 2026-12-18, built 2026-12-18 (groups 3/4), to test by Robert,
+    release 1.5.0; takes over item 1, certificates)
+    Finding: the login form starts at sslmode prefer (ui_login.go 37): encryption not enforced,
+    server identity not checked. Also: no verify-ca, no CA certificate field (verify-full only
+    works with a CA in the computer's trust store).
+    Fix:
+    - New logins start at verify-full; localhost, 127.0.0.1 and ::1 start at prefer (Robert: yes).
+    - Login form and profile: CA certificate (sslrootcert; without it the trust store), client
+      certificate and key (sslcert, sslkey): paths only, no secrets. verify-ca added to the list.
+    - A deviation is allowed but explicit: disable / prefer / require for a network host gives a
+      ⚠ line in the checks and the Log ("connection not verified (sslmode prefer) ...").
+    - Audit report per connection: sslmode, encrypted yes/no and TLS version (pg_stat_ssl of the
+      own session), server identity verified yes/no.
+    - Existing profiles: no migration (Robert: not in production yet); a saved sslmode is used
+      as saved, with the ⚠ when not verified.
+    - CLI: the profile's setting; a deviation gives the same warning in the run log and the audit
+      report, no stop (the DBA's saved decision).
+    Specs: default per host (network / localhost), the warning per mode, the connection URL with
+    the certificate paths, the audit lines.
+
+15. **DATA-001 – Content detection can miss personal data** (review: high; fix agreed with Robert
+    2026-12-18, built 2026-12-18 (group 2; 218 specs pass), to test by Robert, release 1.5.0)
+    Finding: a detector marks a column only above its minimum share (30% for JSON and free
+    text, per detector in the policy otherwise); text is read up to 4,000 characters; Detect is
+    not required in GUI or CLI. Found while checking: the sample is SELECT … LIMIT 1000, the
+    first rows as stored, not a random sample.
+    Fix:
+    - Always: random sample with TABLESAMPLE BERNOULLI (percentage from the table size, ~1,000
+      rows spread over the table); the 4,000-character limit becomes a policy setting (default
+      unchanged).
+    - Strict privacy mode: a policy setting, organisation-wide (Robert: policy). When on, the
+      release check (item 10, SEC-001) gets three extra problems: Detect never ran; columns
+      added or changed in type since the last Detect (fingerprint of columns and types);
+      columns of copied tables without an explicit decision (a method, Keep with a reason, or
+      Not sensitive; key columns too; Set method... makes it doable). Via SEC-001: GUI *Fix
+      first* / *Build anyway* with a reason, CLI stops.
+    - "Possibly sensitive", only in strict mode (Robert): hits below the minimum share but above
+      a floor in the policy (e.g. 3 values or 1%) mark the column as "possibly <category>" with
+      the reason; it then needs a decision.
+    - Audit report: detection coverage (sampled rows and method per table, thresholds, strict
+      mode on/off) and the statement that detection supports the DBA's classification and does
+      not prove anything by itself.
+    Specs: the sample SQL, the column fingerprint and "changed since Detect", the three strict
+    problems, "possibly" only in strict mode, the audit lines.
+
+16. **DATA-002 – Masking of free text and JSON is not complete** (review: high; fix agreed with
+    Robert 2026-12-18, built 2026-12-18 (group 2; 218 specs pass), to test by Robert, release 1.5.0)
+    Finding: ptb_scrub replaces only what matches a pattern; text without digits or @ is
+    returned unchanged ("Jan Jansen is absent because of a medical treatment"). JSON auto:
+    strings under unknown keys get scrub, numbers under unknown keys are kept. The default
+    policy gives free_text scrub (policy.go 170) and the audit report counts such a column as
+    masked.
+    Fix:
+    - Audit report: scrub and automatic JSON get their own status "partially masked" ("pattern
+      replacement only; names and other text are kept"), counted and listed apart.
+    - Default policy: free_text → lorem (Robert: yes); scrub stays a deliberate choice.
+    - Default policy: json_pii → JSON allowlist with an empty list (Robert: allowlist), i.e.
+      everything replaced, structure kept.
+    - New JSON mode "allowlist" next to automatic and paths: listed paths kept as they are, all
+      other strings lorem, all other numbers null.
+    - Name detectors for free_text extended: medical (diagnose, behandeling, medisch, verzuim,
+      ziekte), HR (beoordeling, functioneringsgesprek, evaluatie), financial (schuld, beslag),
+      with English and German equivalents.
+    - Strict privacy mode (item 15): scrub and automatic JSON count as a problem in the release
+      check unless the DBA gives a reason (as Keep).
+    - No migration (not in production); existing default.json files get the change through the
+      policy-change window.
+    Specs: the partially-masked status and audit lines, the new defaults, the allowlist (kept
+    paths, strings lorem, numbers null, empty list = all, nested objects and arrays), the new
+    name detectors, strict mode with scrub.
+
+17. **DATA-003 – Detailed logging can contain confidential data** (review: high; fix agreed with
+    Robert 2026-12-18, built 2026-12-18 (groups 3/4), to test by Robert, release 1.5.0)
+    Finding: the detailed log writes every PostgreSQL error field (dbErrorText, dlog.go 403–425):
+    Detail and Where can hold data values ("Key (email)=(...) already exists", COPY context).
+    Found while checking: class-22 messages hold the value itself (also in the normal Log and
+    the run log); bodies of functions, views, triggers and policies copied from the source are
+    logged in full (literals, e.g. a dblink connection string with a password); in the shared
+    folder logs are 664/775, readable by every user of the computer.
+    Fix:
+    - One central filter for database errors (Log, run log, detailed log, audit report): kept
+      SQLSTATE, severity, message, schema/table/column/constraint names, position; Detail and
+      Where left out ("detail withheld: may contain data values"); class 22: quoted values in the
+      message replaced by "…".
+    - SQL of copied objects shortened in the log: first line and object name, "(body 1.4 KB not
+      logged)"; pgTestBuilder's own SQL stays in full (no data; parameters only counted).
+    - Diagnostic mode (Robert: agreed): tick box *Include error details and full SQL (may contain
+      data values)* under *Detailed log to file*, off at every start; --log diagnostic on the
+      command line. Confirmation when ticked; file ..._DIAGNOSTIC.log, mode 0600 (only the user,
+      also in the shared folder), first line "# DIAGNOSTIC: may contain data values; do not
+      share"; at closing keep or delete, default delete. Log: "Diagnostic logging on (by user)";
+      audit report: "Diagnostic logging was on: <file>". The log analyser's report is filtered
+      as a normal log.
+    - File rights group-only (Robert: yes): in the shared folder logs, audit reports and profiles
+      0770 (folders) / 0660 (files), umask 007; personal folder 0700 / 0600.
+    - Documentation: "never data values" replaced by an exact description per mode.
+    Specs: the error filter (detail, where, class 22 message, names kept), the shortened DDL,
+    diagnostic file name, mode and header, the new rights.
+
+18. **DATA-004 – File names can point outside the audit folder** (review: medium; fix agreed with
+    Robert 2026-12-18, built 2026-12-18 (groups 3/4), to test by Robert, release 1.5.0)
+    Finding: profiles have a safe file name (profile.go 88), but audit reports (audit.go 264) and
+    the CLI run log (cli.go 257) take their name straight from the target schema, a quoted
+    identifier that can hold / \ : or .. (e.g. "../../tmp/x"). The detailed log (dlog.go 339)
+    filters only part of the OS user name. Three different ways.
+    Fix:
+    - One central safe file name function for profiles, audit reports (.txt .md .pdf .json), run
+      logs, detailed and diagnostic logs and log-analysis reports: only A–Z a–z 0–9 . _ + -
+      kept, other runs become -, no leading dot, no "..", at most 150 characters, Windows
+      reserved names (CON, NUL, COM1, ...) get a leading _.
+    - A safe join: folder + name must lie inside the folder after joining; otherwise nothing is
+      written and the Log says why.
+    - No writing through a symbolic link in the data folder (Lstat before writing; refused).
+    Specs: names with / \ .. : a leading dot, very long names, reserved Windows names, a symbolic
+    link: each stays inside the folder or is refused; existing names unchanged where safe.
+
+19. **BUG-001 – PostgreSQL 15 compatibility error** (review: medium; fix agreed with Robert
+    2026-12-18; built 2026-12-18 (group 1), on the stick, to test on a PostgreSQL 15 server; CI
+    matrix waits for item 5 phase 2; release 1.5.0)
+    Finding: the target check uses pg_has_role(current_user, $1, 'SET') (pg.go 259–265); 'SET'
+    exists from PostgreSQL 16 on. On 15 the query fails ("unrecognized privilege type"), so the
+    whole target check stops: a PostgreSQL 15 target cannot be used, while 15 is documented as
+    supported. Tested so far: 16 (sandbox) and 18 (Robert's servers) only.
+    Fix:
+    - Version-dependent: 'SET' from 16, 'MEMBER' on 15 (the target version is known there).
+    - Review all version-specific SQL for 15–17: catalog queries, masking functions
+      (regexp_substr needs 15), and the new queries of items 12, 14, 15 (pg_control_system,
+      pg_stat_ssl, TABLESAMPLE): a version guard or confirmed on 15.
+    - CI: the database specs (item 5, phase 2) against PostgreSQL 15, 16, 17 and 18 as service
+      containers on every pull request; until then a spec on the query chosen per version.
+      Item 5 phase 2 is now needed; the skip/fail question only remains for go test locally.
+    - Test: the sandbox has 16 only (no internet to install 15); Robert checks on a 15 server or
+      container before the release.
+    Specs: the role query per version (15, 16, 18).
+
+20. **BUG-002 – Advisory locking insufficient for overlapping schema sets** (review: medium; fix
+    agreed with Robert 2026-12-18; built 2026-12-18 (group 1), on the stick, to test; release 1.5.0)
+    Finding: one advisory lock on the joined sorted list of target schemas (build.go 158): Builds
+    into a,b and b,c get different keys and both pass. The second then waits (no limit) at DROP
+    SCHEMA b and overwrites the first one's result without warning.
+    Fix:
+    - One lock per target schema, in sorted order, at the start of the Build transaction:
+      pg_try_advisory_xact_lock(<pgTestBuilder key>, hashtext(<schema>)) (two-number form, a fixed
+      key for pgTestBuilder; advisory locks are per database).
+    - A schema already locked: stop at once ("another Build into schema b is running"), nothing
+      changed; the rollback releases the locks taken; try-locks in fixed order: no deadlock.
+    - SET LOCAL lock_timeout = '30s' for the DROP: a target held by another session stops the
+      Build with a clear message instead of hanging.
+    Specs (sandbox database): overlapping sets (second stops, names the schema), separate sets
+    side by side, the lock_timeout message.
+
+21. **BUG-003 – SQL definitions rewritten with regular expressions** (review: medium; fix agreed
+    with Robert 2026-12-18, built 2026-12-18 (groups 3/4), to test by Robert, release 1.5.0)
+    Finding: schema references in functions, triggers, views and other definitions are rewritten
+    by plain text replacement (ddl.go 1092–1121, 566–582, 850–875), without telling identifiers,
+    literals, comments and dynamic SQL apart. Too much: every literal 'nibble' in a body is
+    replaced (IF v_app = 'nibble' changes logic), also in strings and comments. Too little:
+    dynamic SQL (EXECUTE ... || v_schema ..., format('%I.%I', s, t)) is not seen; in the same
+    database a test function can keep writing into the production schema.
+    Fix:
+    - Syntax-aware rewriting with a small SQL lexer: identifiers (plain, quoted), literals ('…',
+      E'…', $$…$$ / $x$…$x$, function bodies lexed as code), comments (--, nested /* */). Only an
+      identifier src followed by . is replaced; literals only in SET search_path and
+      'src'::regnamespace; comments left alone.
+    - Leftover check after rewriting: every copied definition scanned for any mention of a source
+      schema (identifier or literal); each hit a line in the Log and the audit report ("function
+      ni_nibble.f: string literal still mentions source schema nibble (line 12)").
+    - Dynamic SQL listed for review: bodies with EXECUTE, format(, quote_ident( or dblink listed
+      in the audit report as "contains dynamic SQL: review separately".
+    - Same database as the source: leftovers are warnings (Robert: warnings, not a release-check
+      problem), shown in the Build confirmation, the Log and the audit report.
+    Specs: the lexer (literals, E'' escapes, nested dollar quotes, comments, quoted identifiers),
+    the rewriting (identifier yes, IF literal no, comment no, search_path yes), leftover check,
+    dynamic SQL detection; a sandbox database test with functions, views and triggers.
+
+22. **BUG-004 – Structure only treated differently in GUI and CLI** (review: low; checked with
+    Robert 2026-12-18: no behavioural difference; cleanup built 2026-12-18 (group 4), release 1.5.0)
+    Finding: the CLI excludes tables without copied rows from masking (CopiesRows); the GUI would
+    only exclude Ignore tables (ui_masking.go 645).
+    Checked: the GUI uses u.tableIgnored(t), which despite its name returns !Class.CopiesRows()
+    (ui_masking.go 211–215): Ignore and Structure only, since 1.4.2; the same function in the
+    Masking tab list, bulk actions, policy changes and Detect. The reviewer was misled by the
+    name.
+    Cleanup: tableIgnored renamed tableGetsNoRows; one shared function tableCopiesRows(choices,
+    table) for GUI and CLI (also used by the release check of item 10).
+    Spec: a profile with an Ignore and a Structure only table holding a sensitive-looking column:
+    the masking built the GUI way and the CLI way is the same; neither table counts as a problem.
+
+## Released (latest first)
+
+**Released: pgTestBuilder 1.5.0** (frozen 2026-12-18, `releases/pgTestBuilder/1.5.0/`, see
+`RELEASE-1.5.0.md`; 1.4.3 unchanged). In it: the answers to the code review (items 10-22), the
+superuser warning (item 23) and the shorter checks window. 258 specs.
 
 **Released: pgTestBuilder 1.4.3** (frozen 2026-12-11, `releases/pgTestBuilder/1.4.3/`, see
 `RELEASE-1.4.3.md`; 1.4.2 unchanged in `releases/pgTestBuilder/1.4.2/`). In it: unique-safe masking

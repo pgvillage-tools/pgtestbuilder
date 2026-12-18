@@ -29,6 +29,9 @@ type appUI struct {
 	srcInfo          ServerInfo
 	tgtOK            bool // target checked in this session
 	tgtState         TargetState
+	tgtInfo          ServerInfo    // the target as checked (cluster, database, label)
+	buildDrop        *dropDecision // objects in other schemas the DBA accepted in the Build confirmation
+	buildOverride    string        // the DBA's reason to build despite the release check ("" = it passed)
 
 	cat     *Catalog
 	graph   *Graph // relationships as followed: real FKs + virtual FKs
@@ -70,9 +73,12 @@ type appUI struct {
 	logFilter *widget.Entry
 
 	// detailed log (dlog.go): the file of this session (nil = not used yet)
-	dlogFile  *detailLog
-	dlogCheck *widget.Check
-	dlogLabel *widget.Label
+	dlogFile    *detailLog
+	dlogCheck   *widget.Check
+	diagFile    *detailLog    // 1.5.0: the diagnostic log of this session (nil = never on)
+	superuserBy string        // 1.5.0: who chose to continue with a superuser login ("" = not asked)
+	diagCheck   *widget.Check // diagnostic logging, off at every start
+	dlogLabel   *widget.Label
 
 	// temporary source indexes (ui_srcidx.go): created in this session (dropped
 	// after the Build), left by a crash and kept (dropped with the button only),
@@ -202,6 +208,7 @@ func (u *appUI) build() fyne.CanvasObject {
 
 // log is safe to call from any goroutine.
 func (u *appUI) log(msg string) {
+	msg = redactValues(msg) // never data values in the Log (DATA-003)
 	dlog("log", "", -1, -1, msg)
 	line := time.Now().Format("15:04:05") + "  " + msg
 	fyne.Do(func() {
@@ -294,8 +301,8 @@ func (u *appUI) relationshipsChanged() {
 	u.recomputeColumns() // virtual FKs change which columns are key columns
 }
 
-func (u *appUI) setTarget(c ConnSettings, st TargetState) {
-	u.tgt, u.tgtOK, u.tgtState = c, true, st
+func (u *appUI) setTarget(c ConnSettings, info ServerInfo, st TargetState) {
+	u.tgt, u.tgtOK, u.tgtState, u.tgtInfo = c, true, st, info
 	u.buildBtn.Enable()
 	saved := c
 	saved.Password = "" // the profile never holds a password, not even in memory
@@ -476,6 +483,9 @@ func (u *appUI) saveProfileChecked(overwrite bool) bool {
 	u.profFileTime = fileModTime(u.profilePath())
 	u.dirty = false
 	u.updateProfileLabel()
+	if u.mask != nil {
+		u.mask.updateSummary() // the release check: a reviewed policy change is no longer a problem
+	}
 	u.log("Saved profile " + u.profilePath())
 	return true
 }
@@ -590,7 +600,8 @@ func (u *appUI) buildLogTab() fyne.CanvasObject {
 	u.dlogCheck = widget.NewCheck("Detailed log to file", u.setDetailLog) // off at every start
 	openBtn := widget.NewButton("Open detailed log", u.openDetailLog)
 	analyseBtn := widget.NewButton("Log analyser", u.onLogAnalyser)
-	detail := container.NewBorder(nil, nil, container.NewHBox(openBtn, analyseBtn), nil, u.dlogLabel)
+	u.diagCheck = widget.NewCheck("Diagnostic: include error details and full SQL (may contain data values)", u.setDiagnostic)
+	detail := container.NewVBox(container.NewBorder(nil, nil, container.NewHBox(openBtn, analyseBtn), nil, u.dlogLabel), u.diagCheck)
 	return container.NewBorder(container.NewVBox(tools, detail), nil, nil, nil, u.logList)
 }
 

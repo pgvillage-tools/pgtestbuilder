@@ -124,7 +124,15 @@ func detectByName(ci *ColInfo, pol *MaskPolicy) {
 func SampleFamilies(f string) bool { return f == "text" || f == "number" || f == "inet" || f == "json" }
 
 // ApplySamples runs the content detectors on sampled values (values are not kept).
+// In strict privacy mode (policy), hits below a detector's share but above the
+// policy's floor (default 3 values and 1%) make a column "possibly" sensitive:
+// it then needs a decision like any sensitive-looking column.
 func ApplySamples(cols map[string]*ColInfo, samples map[string][]string, pol *MaskPolicy) {
+	strict := pol != nil && pol.StrictPrivacy
+	floor := pol.possiblyFloor()
+	possible := func(share float64, n int) bool {
+		return strict && n >= floor.MinValues && share >= floor.MinShare
+	}
 	for id, vals := range samples {
 		ci := cols[id]
 		if ci == nil {
@@ -148,10 +156,16 @@ func ApplySamples(cols map[string]*ColInfo, samples map[string][]string, pol *Ma
 				ci.JSONPaths = paths
 				ci.Reasons = []string{fmt.Sprintf("%d%% of %s sampled documents hold personal data (%s)",
 					int(math.Round(share*100)), fmtCount(int64(nonEmpty)), where)}
+			} else if n := int(math.Round(share * float64(nonEmpty))); share > 0 && possible(share, n) && ci.Category == "" {
+				ci.Category = "json_pii"
+				ci.JSONPaths = paths
+				ci.Reasons = []string{fmt.Sprintf("possibly json_pii: %s of %s sampled documents (%s) hold personal data (%s), below 30%%",
+					fmtCount(int64(n)), fmtCount(int64(nonEmpty)), pctText(share), where)}
 			}
 			continue
 		}
 		bestShare, best := 0.0, ContentDetector{}
+		lowShare, lowN, low := 0.0, 0, ContentDetector{} // the best hit below its detector's share
 		for _, d := range pol.ContentDetectors {
 			f := contentDetectors[d.Detector]
 			if f == nil {
@@ -166,7 +180,15 @@ func ApplySamples(cols map[string]*ColInfo, samples map[string][]string, pol *Ma
 			share := float64(n) / float64(nonEmpty)
 			if share >= d.MinShare && share > bestShare {
 				bestShare, best = share, d
+			} else if share < d.MinShare && share > lowShare {
+				lowShare, lowN, low = share, n, d
 			}
+		}
+		if best.Detector == "" && low.Detector != "" && possible(lowShare, lowN) && ci.Category == "" {
+			ci.Category = low.Category
+			ci.Reasons = []string{fmt.Sprintf("possibly %s: %s of %s sampled values (%s) look like %s, below the policy's %s",
+				low.Category, fmtCount(int64(lowN)), fmtCount(int64(nonEmpty)), pctText(lowShare), low.Detector, pctText(low.MinShare))}
+			continue
 		}
 		if best.Detector == "" {
 			// free text that contains emails, phone numbers or IBANs
@@ -175,6 +197,10 @@ func ApplySamples(cols map[string]*ColInfo, samples map[string][]string, pol *Ma
 					ci.Category = "free_text"
 					ci.Reasons = append(ci.Reasons, fmt.Sprintf("%d%% of %s sampled values contain %s",
 						int(math.Round(share*100)), fmtCount(int64(nonEmpty)), what))
+				} else if n := int(math.Round(share * float64(nonEmpty))); share > 0 && possible(share, n) && ci.Category == "" {
+					ci.Category = "free_text"
+					ci.Reasons = []string{fmt.Sprintf("possibly free_text: %s of %s sampled values (%s) contain %s, below 30%%",
+						fmtCount(int64(n)), fmtCount(int64(nonEmpty)), pctText(share), what)}
 				}
 			}
 			continue
@@ -457,21 +483,39 @@ func isLicensePlateNL(s string) bool {
 // sampleTextChars: how much of a text value content detection reads.
 const sampleTextChars = 4000
 
-func SampleSQL(cat *Catalog, t *Table, cols []string, limit int) string {
+// The sample is spread over the whole table (1.5.0; before: the first rows as
+// stored, so data only in newer rows could be missed): TABLESAMPLE takes about
+// twice the limit at random, BERNOULLI (row by row) up to a million rows and
+// SYSTEM (whole pages, without reading the rest) above that. A table of at most
+// twice the limit, or without statistics, is read without a sample.
+// textChars is how much of a text value is read (0 = sampleTextChars).
+func SampleSQL(cat *Catalog, t *Table, cols []string, limit, textChars int) string {
+	if textChars <= 0 {
+		textChars = sampleTextChars
+	}
 	q := make([]string, len(cols))
 	for i, c := range cols {
 		q[i] = quoteIdent(c) + "::text"
 		if col := t.Column(c); col != nil && typeFamilyOf(col.Type) == "text" {
 			// the detectors only need the start of a text: very large values
 			// (documents, attachments stored as text) are not sent in full
-			q[i] = fmt.Sprintf("left(%s::text, %d)", quoteIdent(c), sampleTextChars)
+			q[i] = fmt.Sprintf("left(%s::text, %d)", quoteIdent(c), textChars)
 		}
 	}
 	only := "ONLY "
 	if t.Partitioned {
 		only = ""
 	}
-	return fmt.Sprintf("SELECT %s FROM %s%s LIMIT %d", strings.Join(q, ", "), only, cat.Q(t.Name), limit)
+	sample := ""
+	if t.RowsKnown && t.Rows > int64(2*limit) {
+		pct := float64(2*limit) * 100 / float64(t.Rows)
+		method := "BERNOULLI"
+		if t.Rows > 1_000_000 {
+			method = "SYSTEM"
+		}
+		sample = fmt.Sprintf(" TABLESAMPLE %s (%s)", method, strconv.FormatFloat(pct, 'f', -1, 64))
+	}
+	return fmt.Sprintf("SELECT %s FROM %s%s%s LIMIT %d", strings.Join(q, ", "), only, cat.Q(t.Name), sample, limit)
 }
 
 // ---------------------------------------------------------------- BE, DE, UK
@@ -597,4 +641,13 @@ func isCompanyName(s string) bool {
 		return false
 	}
 	return reLegalForm.MatchString(s)
+}
+
+// pctText writes a share as a percentage: "10%", "0.4%".
+func pctText(share float64) string {
+	p := share * 100
+	if p >= 10 || p == math.Trunc(p) {
+		return fmt.Sprintf("%.0f%%", p)
+	}
+	return strconv.FormatFloat(math.Round(p*10)/10, 'f', -1, 64) + "%"
 }

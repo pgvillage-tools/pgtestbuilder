@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -28,9 +27,10 @@ import (
 const (
 	exitOK        = 0
 	exitFailed    = 1 // the Build failed or was stopped; rolled back, the target is unchanged
-	exitUnmasked  = 2 // sensitive-looking columns without masking: nothing was written
+	exitUnmasked  = 2 // the release check found masking problems (columns without a working rule, ...): nothing was written
 	exitPolicy    = 3 // the masking policy changed since the profile was saved: nothing was written
 	exitSetupFail = 4 // arguments, profile, password file, connection or target check: nothing was written
+	exitExternal  = 5 // objects in other schemas would be dropped (no --drop-dependents): nothing was written
 )
 
 // isCommandLine: the program was started with a command (run, help, version).
@@ -67,7 +67,7 @@ Without arguments the program opens its window. On the command line it runs a
 profile that was made and saved in the window:
 
   pgTestBuilder run --profile <profile.json> --target <schema[,schema...]> [--log detailed]
-                    [--source-indexes create]
+                    [--source-indexes create] [--drop-dependents]
 
   --profile  the profile file (profiles/<host>_<port>_<database>_<schema>.json)
   --target   the target schema(s) of the profile, as a check: all of them,
@@ -81,6 +81,17 @@ profile that was made and saved in the window:
              selection are only listed in the log, with their SQL; create:
              they are created (CREATE INDEX CONCURRENTLY, only on tables the
              login owns) and dropped again at the end of the run
+  --drop-dependents
+             objects in other schemas that depend on the target (views,
+             foreign keys, defaults, ...) are dropped with it by DROP SCHEMA
+             ... CASCADE; without this the run stops (exit code 5) and lists
+             them. Recorded in the run log and the audit report.
+
+A target is checked again inside the Build transaction before anything is
+dropped: the same cluster and database as checked, not a source schema, not a
+database labelled production (ALTER DATABASE ... SET pgtestbuilder.environment
+= 'production'), registered in targets.json when that file exists next to the
+profiles folder, and no new objects in other schemas.
 
 Passwords come from the PostgreSQL password file: PGPASSFILE, else ~/.pgpass
 (Mac, Linux; chmod 600) or %APPDATA%\postgresql\pgpass.conf (Windows), one line
@@ -92,9 +103,13 @@ are written to audit/, both next to the profiles folder.
 Exit codes:
   0  done
   1  the Build failed or was stopped; rolled back, the target is unchanged
-  2  sensitive-looking columns without masking; nothing was written
+  2  the release check found masking problems (sensitive-looking columns without a
+     working rule, Keep without a reason; in strict privacy mode also: Detect not
+     run or out of date, columns without a decision, partial masking without a
+     reason); nothing was written
   3  the masking policy changed since the profile was saved; nothing was written
   4  arguments, profile, password file, connection or target check; nothing was written
+  5  objects in other schemas depend on the target (no --drop-dependents); nothing was written
 
   pgTestBuilder analyse <detailed log file>
              writes the log analysis (where the time went per run, per table,
@@ -198,7 +213,7 @@ type cliLog struct {
 }
 
 func (l *cliLog) say(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
+	msg := redactValues(fmt.Sprintf(format, args...)) // never data values in the run log (DATA-003)
 	dlog("log", "", -1, -1, msg)
 	line := time.Now().Format("15:04:05") + "  " + msg + "\n"
 	for _, w := range l.w {
@@ -210,13 +225,15 @@ func runProfile(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	profPath := fs.String("profile", "", "profile file")
 	target := fs.String("target", "", "target schema(s), as a check")
-	logLevel := fs.String("log", "normal", "normal or detailed")
+	logLevel := fs.String("log", "normal", "normal, detailed or diagnostic")
 	srcIdxMode := fs.String("source-indexes", "advice", "advice or create")
+	dropDependents := fs.Bool("drop-dependents", false, "also drop objects in other schemas that depend on the target")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return exitSetupFail
 	}
 	log := &cliLog{w: []io.Writer{os.Stdout}}
+	diagLog := "" // the diagnostic log of this run (--log diagnostic)
 	fail := func(code int, format string, a ...any) int {
 		log.say("STOPPED: "+format, a...)
 		log.say("Exit code %d: %s", code, exitText(code))
@@ -226,12 +243,12 @@ func runProfile(args []string) int {
 		fmt.Fprintf(os.Stderr, "--source-indexes %s: use advice or create\n", *srcIdxMode)
 		return exitSetupFail
 	}
-	if *logLevel != "normal" && *logLevel != "detailed" {
-		fmt.Fprintf(os.Stderr, "--log %s: use normal or detailed\n", *logLevel)
+	if *logLevel != "normal" && *logLevel != "detailed" && *logLevel != "diagnostic" {
+		fmt.Fprintf(os.Stderr, "--log %s: use normal, detailed or diagnostic\n", *logLevel)
 		return exitSetupFail
 	}
 	if *profPath == "" || *target == "" || fs.NArg() > 0 {
-		fmt.Fprint(os.Stderr, "usage: pgTestBuilder run --profile <profile.json> --target <schema[,schema...]> [--log detailed] [--source-indexes create]\n(pgTestBuilder help for more)\n")
+		fmt.Fprint(os.Stderr, "usage: pgTestBuilder run --profile <profile.json> --target <schema[,schema...]> [--log detailed] [--source-indexes create] [--drop-dependents]\n(pgTestBuilder help for more)\n")
 		return exitSetupFail
 	}
 
@@ -255,11 +272,19 @@ func runProfile(args []string) int {
 		setSharedUmask()
 	}
 	if err := mkdirData(auditDir); err == nil {
-		name := fmt.Sprintf("%s_%s_run.log", schemaSetName(tgtList), time.Now().Format("20060102_150405"))
+		name := fmt.Sprintf("%s_%s_run", schemaSetName(tgtList), time.Now().Format("20060102_150405"))
 		if len(tgtList) == 0 {
-			name = "run_" + time.Now().Format("20060102_150405") + ".log"
+			name = "run_" + time.Now().Format("20060102_150405")
 		}
-		if f, err := os.OpenFile(filepath.Join(auditDir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, dataFilePerm()); err == nil {
+		// two runs in the same second get their own log (and detailed log)
+		p, err := safeJoin(auditDir, name)
+		if err != nil {
+			log.say("Run log: %v", err)
+			p = filepath.Join(auditDir, safeFileName("run_"+time.Now().Format("20060102_150405")))
+		}
+		f, b, err := createUnique(p, ".log", dataFilePerm(), "_detailed.log", "_DIAGNOSTIC.log")
+		name = filepath.Base(b) + ".log"
+		if err == nil {
 			defer f.Close()
 			log.w = append(log.w, f)
 			defer func() { fmt.Fprintf(os.Stdout, "Log: %s\n", f.Name()) }()
@@ -274,8 +299,23 @@ func runProfile(args []string) int {
 				fmt.Fprintf(os.Stderr, "the detailed log could not be started: %v\n", err)
 			}
 		}
+		if *logLevel == "diagnostic" {
+			// DATA-003: everything, also values in error details; only for this user
+			dpath := filepath.Join(auditDir, strings.TrimSuffix(name, ".log")+"_DIAGNOSTIC.log")
+			if dl, err := openDiagnosticLog(dpath); err == nil {
+				dlogCur.Store(dl)
+				diagLog = dpath
+				defer dl.Close()
+				defer func() { fmt.Fprintf(os.Stdout, "Diagnostic log (may contain data values; do not share): %s\n", dpath) }()
+			} else {
+				fmt.Fprintf(os.Stderr, "the diagnostic log could not be started: %v\n", err)
+			}
+		}
 	}
 	log.say("pgTestBuilder %s: run %s (OS user %s)", version, path, osUser())
+	if diagLog != "" {
+		log.say("Diagnostic logging on (by %s): %s (may contain data values; do not share)", osUser(), diagLog)
+	}
 	if dlogActive() {
 		dlogStartInfo("command line: run --profile "+path+" --target "+*target, "data folder: "+base)
 	}
@@ -296,6 +336,15 @@ func runProfile(args []string) int {
 	}
 	for _, n := range pol.Locales.Notes {
 		log.say("Locales: %s", n)
+	}
+	// SEC-004: the data folder is for one group of equal DBAs
+	for _, f := range []struct{ what, path string }{{"profile", path}, {"masking policy", pol.Path}} {
+		if why := openToOthers(f.path); why != "" {
+			log.say("⚠ The %s %s is %s: users outside the DBA group can change what this run does", f.what, f.path, why)
+		}
+	}
+	if prof.SavedBy != "" {
+		log.say("Profile last saved by %s", prof.SavedText())
 	}
 	fp := policyFingerprint(pol)
 	switch prof.PolicyFingerprint {
@@ -348,7 +397,7 @@ func runProfile(args []string) int {
 		log.say("Profile warning: %s", n)
 	}
 	// tables without rows: Ignore (not created) and Structure only (created empty)
-	noRows := func(t string) bool { ch := choices[t]; return ch != nil && !ch.Class.CopiesRows() }
+	noRows := func(t string) bool { return !tableCopiesRows(choices, t) }
 	var ignoredList, structList []string
 	for _, n := range cat.Names {
 		switch ch := choices[n]; {
@@ -373,31 +422,44 @@ func runProfile(args []string) int {
 	}
 	mc := masker.Counts()
 	notMasked := mc[MaskNoRule] + mc[MaskNotApplied]
-	log.say("Masking: %d columns masked, %d kept, %d not sensitive, %d sensitive-looking NOT masked (new random Build key)",
-		mc[MaskMasked], mc[MaskKept], mc[MaskNotSensitive], notMasked)
+	log.say("Masking: %d columns masked (%d partially), %d kept, %d not sensitive, %d sensitive-looking NOT masked (new random Build key)",
+		mc[MaskMasked], masker.PartialCount(), mc[MaskKept], mc[MaskNotSensitive], notMasked)
 	for _, w := range masker.Warnings() {
 		log.say("Masking warning: %s", w)
 	}
-	if prof.DetectedAt == nil {
-		log.say("Masking warning: Detect has never been run for this source; columns that are only recognisable by their content may be copied unmasked")
-	} else {
+	if prof.DetectedAt != nil {
 		log.say("Content detection: last run %s (as saved in the profile)", prof.DetectedAt.Format("2006-01-02 15:04"))
 	}
-	if notMasked > 0 {
-		var list []string
-		for _, c := range masker.Columns {
-			if c.Status == MaskNoRule || c.Status == MaskNotApplied {
-				list = append(list, c.ID())
-			}
-		}
-		sort.Strings(list)
-		return fail(exitUnmasked, "release check: %d sensitive-looking columns are NOT masked (%s); "+
-			"give them a rule in the window and save the profile", notMasked, strings.Join(firstN(list, 20), ", "))
+	// the release check, as in the window; here nobody can build anyway with a
+	// reason, so it stops (decisions are made beforehand in the window)
+	rc := CheckRelease(releaseInput{cat: cat, masker: masker, prof: prof, pol: pol, copied: func(t string) bool { return !noRows(t) }})
+	for _, w := range rc.Warnings {
+		log.say("Masking warning: %s", w)
 	}
+	if !rc.OK() {
+		code := exitUnmasked
+		if rc.HasKind(RelPolicy) {
+			code = exitPolicy
+		}
+		mode := ""
+		if rc.Strict {
+			mode = " (strict privacy mode)"
+		}
+		return fail(code, "release check%s: %s:\n%s\nDecide about them in the window (a method, Keep with a reason, "+
+			"or Not sensitive) and save the profile", mode, strings.Join(rc.Summary(), "; "), strings.Join(rc.Lines(20), "\n"))
+	}
+	log.say("Release check: %s", rc.Audit("", ""))
 
 	// ---------------------------------------------------------- target
 	log.say("Checking target %s, %s %s ...", tgt, schemaWord(tgt.Schema), tgt.Schema)
-	checks, err = runBackend.target(ctx, tgt, src, srcInfo)
+	reg, err := loadTargetRegistry(base)
+	if err != nil {
+		return fail(exitSetupFail, "registered test targets: %v", err)
+	}
+	if reg != nil {
+		log.say("Registered test targets: %s (%d pattern(s))", reg.Path, len(reg.Allowed))
+	}
+	tgtInfo, tgtState, checks, err := runBackend.target(ctx, tgt, src, srcInfo, reg)
 	for _, ch := range checks {
 		log.say("Target check: %s", ch.Msg)
 	}
@@ -406,6 +468,15 @@ func runProfile(args []string) int {
 	}
 	if err != nil {
 		return fail(exitSetupFail, "target: %v", err)
+	}
+	guard := &BuildGuard{Source: srcInfo, Target: tgtInfo, SrcSchemas: src.SchemaList(), Tgt: tgt, Registry: reg, DropBy: osUser()}
+	if n := len(tgtState.External); n > 0 {
+		if !*dropDependents {
+			return fail(exitExternal, "%d object(s) in other schemas depend on the target and would be dropped by DROP SCHEMA ... CASCADE:\n%s\n"+
+				"Remove the dependency, or run with --drop-dependents to drop them too", n, listShort(tgtState.External, 20))
+		}
+		guard.External, guard.DropReason = tgtState.External, "--drop-dependents on the command line"
+		log.say("--drop-dependents: %d object(s) in other schemas are dropped too (accepted by %s):\n%s", n, osUser(), strings.Join(tgtState.External, "\n"))
 	}
 
 	// ---------------------------------------------------------- Build
@@ -435,7 +506,7 @@ func runProfile(args []string) int {
 	log.say("=== Building %s → %s %s %s (owner %s, seed %d) ===", src.Schema, tgt, schemaWord(tgt.Schema), tgt.Schema, owner, seed)
 	start := time.Now()
 	dlogBeginRun("build")
-	plan, rep, res, err := runBackend.build(ctx, src, tgt, srcInfo.VersionNum, owner, ignoredList, structList, x, tr)
+	plan, rep, res, err := runBackend.build(ctx, src, tgt, srcInfo.VersionNum, owner, ignoredList, structList, x, tr, guard)
 	{
 		outcome := "done"
 		if err != nil {
@@ -452,6 +523,10 @@ func runProfile(args []string) int {
 	if err != nil {
 		if ctx.Err() != nil {
 			return fail(exitFailed, "stopped (interrupt); the Build was rolled back, the target was not changed")
+		}
+		var ext *ExternalError
+		if errors.As(err, &ext) {
+			return fail(exitExternal, "%v", err)
 		}
 		return fail(exitFailed, "the Build failed and was rolled back, the target was not changed: %v", err)
 	}
@@ -470,6 +545,11 @@ func runProfile(args []string) int {
 		Tables: cat.Names, Choices: choices, VirtualFKs: prof.VirtualFKs, DetectedAt: prof.DetectedAt,
 		PolicyStatus: "the rules were saved with this policy", Total: took, Report: rep, SourceServer: srcInfo.Product,
 		SourceIndexes: SourceIndexAudit(srcIdxCreated), NotValidFKs: NotValidAudit(plan, rep),
+		SourceIdentity: srcInfo.IdentityText(), TargetIdentity: tgtInfo.IdentityText(), ExternalDropped: guard.DropAudit(),
+		ReleaseCheck: rc.Audit("", ""), DiagnosticLog: diagLog,
+		ProfileSaved:     prof.SavedText(),
+		SourceConnection: srcInfo.Security.AuditText(), TargetConnection: tgtInfo.Security.AuditText(),
+		Logins: loginsAudit(src, tgt, srcInfo, tgtInfo, "the saved profile (command line)"),
 	})
 	if p, err := audit.Write(auditDir); err != nil {
 		log.say("Masking audit report could not be written: %v", err)
@@ -489,10 +569,10 @@ type cliBackend struct {
 	// source connects, checks the source and reads the catalog
 	source func(ctx context.Context, src ConnSettings) (ServerInfo, Checks, *Catalog, error)
 	// target checks the target (rights, not the source itself)
-	target func(ctx context.Context, tgt, src ConnSettings, srcInfo ServerInfo) (Checks, error)
+	target func(ctx context.Context, tgt, src ConnSettings, srcInfo ServerInfo, reg *TargetRegistry) (ServerInfo, TargetState, Checks, error)
 	// build selects, builds and copies, as Build in the window
 	build func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored, structOnly []string,
-		x *Selector, tr Transformer) (*StructurePlan, *BuildReport, *SelectionResult, error)
+		x *Selector, tr Transformer, guard *BuildGuard) (*StructurePlan, *BuildReport, *SelectionResult, error)
 	// selSchema holds the selection tables (pg_temp: the source session's own)
 	selSchema string
 	// srcIndexes finds the temporary source indexes that would help (nil: none)
@@ -506,9 +586,11 @@ func exitText(code int) string {
 	case exitFailed:
 		return "the Build failed or was stopped; the target is unchanged"
 	case exitUnmasked:
-		return "sensitive-looking columns without masking; nothing was written"
+		return "the release check found masking problems; nothing was written"
 	case exitPolicy:
 		return "the masking policy changed since the profile was saved; nothing was written"
+	case exitExternal:
+		return "objects in other schemas depend on the target and would be dropped (see --drop-dependents); nothing was written"
 	}
 	return "arguments, profile, password file, connection or target check; nothing was written"
 }

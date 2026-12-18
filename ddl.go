@@ -34,7 +34,9 @@ type StructurePlan struct {
 	Owners          []Step       // ALTER ... OWNER TO: last (after ANALYZE)
 	Tables          []TableRef   // created tables (no partitions), for ANALYZE
 	Warnings        []string
+	Review          []string // 1.5.0 (BUG-003): definitions to review (source schema still mentioned, dynamic SQL)
 	Counts          map[string]int
+	External        []string // for Script only: objects in other schemas the DROP would remove (from the target check)
 }
 
 // SchemaPair is a source schema and the target schema it is rebuilt as.
@@ -89,6 +91,7 @@ func MergePlans(ps []*StructurePlan) *StructurePlan {
 		for _, w := range p.Warnings {
 			m.Warnings = append(m.Warnings, p.Src+": "+w)
 		}
+		m.Review = append(m.Review, p.Review...)
 		for k, v := range p.Counts {
 			m.Counts[k] += v
 		}
@@ -853,9 +856,7 @@ func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner
 				st := &(*list)[i]
 				for _, s := range names {
 					t := pl.others[s]
-					st.SQL, _ = replaceSchemaRefs(st.SQL, s, t)
-					ns := regexp.MustCompile(`'(` + regexp.QuoteMeta(s) + `|` + regexp.QuoteMeta(strings.ReplaceAll(quoteIdent(s), "'", "''")) + `)'::regnamespace`)
-					st.SQL = ns.ReplaceAllString(st.SQL, quoteLiteral(quoteIdent(t))+"::regnamespace")
+					st.SQL, _ = rewriteSchemaSQL(st.SQL, s, t, rewriteOpts{regnamespace: true})
 				}
 			}
 		}
@@ -863,17 +864,45 @@ func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner
 
 	// 'src'::regnamespace is a reference to the schema itself (not resolved through
 	// the search_path): point it to the target.
-	nsRef := regexp.MustCompile(`'(` + regexp.QuoteMeta(pl.src) + `|` + regexp.QuoteMeta(strings.ReplaceAll(quoteIdent(pl.src), "'", "''")) + `)'::regnamespace`)
 	for _, list := range []*[]Step{&p.Pre, &p.Post, &p.Final, &p.Owners} {
 		for i := range *list {
 			st := &(*list)[i]
-			if nsRef.MatchString(st.SQL) {
-				st.SQL = nsRef.ReplaceAllString(st.SQL, quoteLiteral(quoteIdent(pl.tgt))+"::regnamespace")
+			if out, n := rewriteSchemaSQL(st.SQL, pl.src, pl.tgt, rewriteOpts{regnamespace: true, noIdents: true}); n > 0 {
+				st.SQL = out
 				p.Warnings = append(p.Warnings, fmt.Sprintf("%s %s: the schema reference '%s'::regnamespace now points to the target schema", st.Kind, st.Name, pl.src))
 			}
 		}
 	}
+	pl.reviewDefinitions()
 	return p, nil
+}
+
+// reviewDefinitions (1.5.0, BUG-003): after rewriting, every copied definition
+// is checked for a source schema it still mentions (a literal, a name in
+// another context), and for dynamic SQL, whose schema names cannot be
+// rewritten. Each finding is a warning (Log, Structure SQL, audit report): in
+// the source database such code can still read or write the source schema.
+func (pl *planner) reviewDefinitions() {
+	p := pl.p
+	srcs := []string{pl.src}
+	for s := range pl.others {
+		srcs = append(srcs, s)
+	}
+	sort.Strings(srcs[1:])
+	reviewed := map[string]bool{"function": true, "view": true, "materialized view": true, "trigger": true, "rule": true, "policy": true}
+	for _, list := range [][]Step{p.Pre, p.Post} {
+		for _, st := range list {
+			if !reviewed[st.Kind] {
+				continue
+			}
+			what := fmt.Sprintf("%s %s.%s", st.Kind, pl.tgt, st.Name)
+			p.Review = append(p.Review, sourceMentions(what, st.SQL, srcs)...)
+			if st.Kind == "function" && hasDynamicSQL(st.SQL) {
+				p.Review = append(p.Review, what+": contains dynamic SQL (EXECUTE, format, quote_ident or dblink): review separately")
+			}
+		}
+	}
+	p.Warnings = append(p.Warnings, p.Review...)
 }
 
 func cycle(c bool) string {
@@ -1089,35 +1118,18 @@ func (pl *planner) retarget(def string) string {
 	return out
 }
 
-// replaceSchemaRefs replaces "src." and src. (as a whole word) by the target schema.
+// replaceSchemaRefs replaces schema references src.name by the target schema
+// (1.5.0, BUG-003: with the SQL lexer, so literals, comments and names that only
+// look like the schema stay as they are).
 func replaceSchemaRefs(def, src, tgt string) (string, int) {
-	tq := quoteIdent(tgt)
-	if simpleIdent.MatchString(tgt) {
-		tq = tgt
-	}
-	n := 0
-	quoted := regexp.MustCompile(regexp.QuoteMeta(quoteIdent(src)) + `\.`)
-	out := quoted.ReplaceAllStringFunc(def, func(string) string { n++; return tq + "." })
-	if simpleIdent.MatchString(src) {
-		plain := regexp.MustCompile(`(^|[^A-Za-z0-9_$".])` + regexp.QuoteMeta(src) + `\.`)
-		out = plain.ReplaceAllStringFunc(out, func(m string) string {
-			n++
-			return m[:len(m)-len(src)-1] + tq + "."
-		})
-	}
-	return out, n
+	return rewriteSchemaSQL(def, src, tgt, rewriteOpts{})
 }
 
 // rewriteSchema replaces references to the source schema in a function
-// definition (header, body and SET search_path). It reports whether anything
+// definition: header, body and SET search_path. It reports whether anything
 // besides the function's own name was replaced.
 func rewriteSchema(def, src, tgt string) (string, bool) {
-	out, n := replaceSchemaRefs(def, src, tgt)
-	if simpleIdent.MatchString(src) {
-		// SET search_path TO 'src', ... (string literals)
-		lit := regexp.MustCompile(`'` + regexp.QuoteMeta(src) + `'`)
-		out = lit.ReplaceAllStringFunc(out, func(string) string { n++; return quoteLiteral(tgt) })
-	}
+	out, n := rewriteSchemaSQL(def, src, tgt, rewriteOpts{searchPath: true})
 	return out, n > 1 // the header always contains one reference
 }
 
@@ -1135,6 +1147,13 @@ func (p *StructurePlan) Script(dataNote string) string {
 	b.WriteString("-- because something they need does not exist yet; run by hand, the order below may need a tweak.\n\n")
 	b.WriteString("BEGIN;\nSET LOCAL check_function_bodies = off;\n")
 	fmt.Fprintf(&b, "SET LOCAL search_path = %s;\n", p.searchPath())
+	if len(p.External) > 0 {
+		fmt.Fprintf(&b, "-- WARNING: DROP SCHEMA ... CASCADE below also drops %d object(s) in other schemas\n"+
+			"-- (found at the target check):\n", len(p.External))
+		for _, e := range p.External {
+			fmt.Fprintf(&b, "--   %s\n", e)
+		}
+	}
 	for _, t := range p.TargetSchemas() {
 		fmt.Fprintf(&b, "DROP SCHEMA IF EXISTS %s CASCADE;\nCREATE SCHEMA %s;\n", quoteIdent(t), quoteIdent(t))
 	}

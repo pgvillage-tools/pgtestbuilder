@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Detailed log (TODO item 3): a file with every SQL statement, every Build step,
@@ -47,11 +46,12 @@ type dlogEntry struct {
 }
 
 type detailLog struct {
-	path  string
-	f     *os.File
-	ch    chan string
-	flush chan chan struct{}
-	done  chan struct{}
+	path       string
+	diagnostic bool // 1.5.0: full error details and SQL (may hold data values)
+	f          *os.File
+	ch         chan string
+	flush      chan chan struct{}
+	done       chan struct{}
 
 	sendMu sync.RWMutex // senders hold RLock; Close takes Lock
 	closed bool
@@ -66,17 +66,37 @@ type detailLog struct {
 var dlogCur atomic.Pointer[detailLog]
 
 // openDetailLog creates the file (appends when it exists) and starts the writer.
-func openDetailLog(path string) (*detailLog, error) {
+func openDetailLog(path string) (*detailLog, error) { return openLogFile(path, false) }
+
+// openDiagnosticLog (1.5.0, DATA-003) creates a diagnostic log: everything,
+// also error details and the full SQL of copied objects, which can hold data
+// values. Only for the user (0600), also in the shared folder.
+func openDiagnosticLog(path string) (*detailLog, error) { return openLogFile(path, true) }
+
+func openLogFile(path string, diagnostic bool) (*detailLog, error) {
 	if err := mkdirData(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, dataFilePerm())
+	if err := notALink(path); err != nil {
+		return nil, err
+	}
+	perm := dataFilePerm()
+	if diagnostic {
+		perm = 0o600
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, perm)
 	if err != nil {
 		return nil, err
 	}
-	l := &detailLog{path: path, f: f, ch: make(chan string, 16384), flush: make(chan chan struct{}), done: make(chan struct{}),
+	if diagnostic {
+		f.Chmod(0o600) // also when the file existed
+	}
+	l := &detailLog{path: path, diagnostic: diagnostic, f: f, ch: make(chan string, 16384), flush: make(chan chan struct{}), done: make(chan struct{}),
 		run: "session", runs: map[string]int{}}
 	go l.writer()
+	if diagnostic {
+		l.send("# DIAGNOSTIC: may contain data values; do not share\n")
+	}
 	l.send(fmt.Sprintf("# pgTestBuilder %s detailed log, started %s\n# %s\n", version,
 		time.Now().Format("2006-01-02 15:04:05 MST"), dlogFormat))
 	return l, nil
@@ -179,6 +199,12 @@ func (l *detailLog) RunsText() string {
 
 func dlogActive() bool { return dlogCur.Load() != nil }
 
+// dlogDiagnostic: the active log is a diagnostic log (nothing is filtered).
+func dlogDiagnostic() bool {
+	l := dlogCur.Load()
+	return l != nil && l.diagnostic
+}
+
 // kinds that are not steps of a run (not in "Where the time went")
 var dlogNotTimed = map[string]bool{"sql": true, "explain": true, "log": true, "action": true, "phase": true,
 	"connect": true, "error": true, "info": true, "summary": true, "progress": true, "run": true, "plan": true}
@@ -188,6 +214,9 @@ func dlog(kind, object string, d time.Duration, rows int64, text string) {
 	l := dlogCur.Load()
 	if l == nil {
 		return
+	}
+	if !l.diagnostic {
+		text = redactValues(text)
 	}
 	l.mu.Lock()
 	run := l.run
@@ -337,13 +366,7 @@ func dlogStartInfo(lines ...string) {
 // detailLogName: pgTestBuilder_<yyyymmdd>_<hhmm>_<OS user>.log in dir, with
 // _2, _3 ... when that name exists (a second window in the same minute).
 func detailLogName(dir string, t time.Time) string {
-	user := strings.Map(func(r rune) rune {
-		if r == '\\' || r == '/' || r == ':' || r == ' ' {
-			return '_'
-		}
-		return r
-	}, osUser())
-	base := fmt.Sprintf("pgTestBuilder_%s_%s", t.Format("20060102_1504"), user)
+	base := safeFileName(fmt.Sprintf("pgTestBuilder_%s_%s", t.Format("20060102_1504"), osUser()))
 	p := filepath.Join(dir, base+".log")
 	for i := 2; ; i++ {
 		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
@@ -389,38 +412,17 @@ func (t pgTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.Trace
 	if strings.HasPrefix(sql, "EXPLAIN ") {
 		kind = "explain"
 	}
+	full := dlogDiagnostic()
+	if !full {
+		sql = shortenSQL(sql)
+	}
 	if st.args > 0 {
 		sql = fmt.Sprintf("-- %d parameter(s)\n%s", st.args, sql)
 	}
 	if data.Err != nil {
 		dlog(kind, t.conn, d, -1, sql)
-		dlog("error", t.conn, -1, -1, dbErrorText(data.Err))
+		dlog("error", t.conn, -1, -1, dbErrorText(data.Err, full))
 		return
 	}
 	dlog(kind, t.conn, d, data.CommandTag.RowsAffected(), sql)
-}
-
-// dbErrorText gives every field PostgreSQL sends with an error.
-func dbErrorText(err error) string {
-	var pe *pgconn.PgError
-	if !errors.As(err, &pe) {
-		return err.Error()
-	}
-	s := fmt.Sprintf("%s %s: %s", pe.Severity, pe.Code, pe.Message)
-	add := func(name, v string) {
-		if v != "" {
-			s += "\n" + name + ": " + v
-		}
-	}
-	add("detail", pe.Detail)
-	add("hint", pe.Hint)
-	if pe.Position > 0 {
-		add("position", fmt.Sprint(pe.Position))
-	}
-	add("where", pe.Where)
-	add("schema", pe.SchemaName)
-	add("table", pe.TableName)
-	add("column", pe.ColumnName)
-	add("constraint", pe.ConstraintName)
-	return s
 }

@@ -32,22 +32,10 @@ func connect(ctx context.Context, c ConnSettings) (*pgx.Conn, error) {
 		return nil, err
 	}
 	dlog("connect", c.String(), time.Since(t0), -1, "connected (sslmode "+c.SSLMode+")")
+	if w := sslWarning(c); w != "" {
+		dlogf("connect", c.String(), "⚠ %s", w)
+	}
 	return conn, nil
-}
-
-func serverInfo(ctx context.Context, conn *pgx.Conn) (ServerInfo, error) {
-	var s ServerInfo
-	err := conn.QueryRow(ctx, `
-SELECT current_setting('server_version_num')::int,
-       current_setting('server_version'),
-       version(),
-       current_database()::text,
-       pg_postmaster_start_time()::text || '/' ||
-         (SELECT oid FROM pg_database WHERE datname = current_database())::text,
-       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)`).
-		Scan(&s.VersionNum, &s.Version, &s.Product, &s.Database, &s.Fingerprint, &s.Superuser)
-	s.Product = productName(s.Product, s.Version)
-	return s, err
 }
 
 // productName is the server product as version() reports it, without the
@@ -107,6 +95,10 @@ func checkSource(ctx context.Context, conn *pgx.Conn, c ConnSettings) (ServerInf
 		return info, cs, err
 	}
 	checkVersion(&cs, "Source", info)
+	identityChecks(&cs, "Source", info)
+	info.Security = connSecurity(ctx, conn, c)
+	securityChecks(&cs, "Source connection:", info.Security)
+	superuserCheck(&cs, "Source", c.User, info)
 
 	var temp bool
 	if err := conn.QueryRow(ctx, "SELECT has_database_privilege(current_database(), 'TEMP')").Scan(&temp); err != nil {
@@ -160,8 +152,32 @@ SELECT has_schema_privilege($1, 'USAGE'),
 	return info, cs, nil
 }
 
+// identityChecks reports which cluster and database a connection reaches.
+func identityChecks(cs *Checks, what string, info ServerInfo) {
+	if info.Known() {
+		cs.add(CheckOK, "%s is %s", what, info.IdentityText())
+	} else {
+		cs.add(CheckWarn, "%s is %s: the login may not run pg_control_system(), so the cluster cannot be identified; "+
+			"source and target count as possibly the same database", what, info.IdentityText())
+	}
+}
+
+// roleSetSQL: may the current login make a role the owner of objects? PostgreSQL
+// 16 and newer know the SET option of a role membership; 15 has membership only.
+func roleSetSQL(versionNum int) string {
+	priv := "SET"
+	if versionNum < 160000 {
+		priv = "MEMBER"
+	}
+	return `
+SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1),
+       CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)
+            THEN pg_has_role(current_user, $1, '` + priv + `') ELSE false END`
+}
+
 // checkTarget verifies the target login and schema against the agreed rules.
-func checkTarget(ctx context.Context, conn *pgx.Conn, tgt, src ConnSettings, srcInfo ServerInfo) (ServerInfo, TargetState, Checks, error) {
+// reg is targets.json (nil: none).
+func checkTarget(ctx context.Context, conn *pgx.Conn, tgt, src ConnSettings, srcInfo ServerInfo, reg *TargetRegistry) (ServerInfo, TargetState, Checks, error) {
 	var cs Checks
 	var st TargetState
 	info, err := serverInfo(ctx, conn)
@@ -169,6 +185,14 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, tgt, src ConnSettings, src
 		return info, st, cs, err
 	}
 	checkVersion(&cs, "Target", info)
+	identityChecks(&cs, "Target", info)
+	info.Security = connSecurity(ctx, conn, tgt)
+	securityChecks(&cs, "Target connection:", info.Security)
+	superuserCheck(&cs, "Target", tgt.User, info)
+	if info.Production() {
+		cs.add(CheckError, "The target database %s is labelled %s (%s): pgTestBuilder does not build into it",
+			info.Database, info.Environment, envSetting)
+	}
 	if srcInfo.VersionNum > 0 && info.VersionNum/10000 < srcInfo.VersionNum/10000 {
 		// the structure is copied as the source describes it: an older server may
 		// not know its syntax (e.g. NOT ENFORCED or virtual generated columns)
@@ -202,18 +226,30 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, tgt, src ConnSettings, src
 		return info, st, cs, nil
 	}
 
-	if info.Fingerprint == srcInfo.Fingerprint {
-		st.SameDatabase = true
+	if bad := reg.Refused(tgt); len(bad) > 0 {
+		cs.add(CheckError, "Not a registered test target (%s): %s", reg.Path, strings.Join(bad, ", "))
+		return info, st, cs, nil
+	}
+	if same, known := sameDatabase(info, srcInfo); same || !known {
+		st.SameDatabase, st.MaybeSame = same, !known
 		for _, t := range tgts {
 			if contains(srcs, t) {
 				st.NameClash = true
-				cs.add(CheckError, "Target %s is a source schema in %s: that would destroy the source", t, info.Database)
+				if known {
+					cs.add(CheckError, "Target %s is a source schema in %s: that would destroy the source", t, info.Database)
+				} else {
+					cs.add(CheckError, "Target %s has the name of a source schema, and source and target cannot be told apart "+
+						"(cluster not identifiable): that could destroy the source", t)
+				}
 				return info, st, cs, nil
 			}
 		}
-		if len(tgts) == 1 {
+		switch {
+		case !known:
+			cs.add(CheckWarn, "Source and target cannot be told apart (cluster not identifiable): target schema names must differ from the source schemas")
+		case len(tgts) == 1:
 			cs.add(CheckOK, "Target is in the same database as the source, in a different schema")
-		} else {
+		default:
 			cs.add(CheckOK, "Target is in the same database as the source, in different schemas")
 		}
 	}
@@ -255,13 +291,22 @@ FROM pg_namespace n WHERE n.nspname = $1`, t).Scan(&owner, &objects)
 		}
 	}
 
+	// DROP SCHEMA ... CASCADE also removes what other schemas build on the target
+	if st.SchemaExists {
+		ext, err := ExternalObjects(ctx, conn, tgts)
+		if err != nil {
+			return info, st, cs, fmt.Errorf("objects in other schemas: %w", err)
+		}
+		st.External = ext
+		if len(ext) > 0 {
+			cs.add(CheckWarn, "%d object(s) in other schemas depend on the target and would be dropped by DROP SCHEMA ... CASCADE:\n%s",
+				len(ext), listShort(ext, 10))
+		}
+	}
+
 	// Objects in the target get the source login user as owner.
 	var roleExists, canSet bool
-	if err := conn.QueryRow(ctx, `
-SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1),
-       CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)
-            THEN pg_has_role(current_user, $1, 'SET') ELSE false END`,
-		src.User).Scan(&roleExists, &canSet); err != nil {
+	if err := conn.QueryRow(ctx, roleSetSQL(info.VersionNum), src.User).Scan(&roleExists, &canSet); err != nil {
 		return info, st, cs, err
 	}
 	switch {
@@ -924,14 +969,38 @@ func (l *lineFilter) flush() error {
 
 // BuildWithData runs the selection on the source, then rebuilds the target and
 // copies the selected rows into it, all in one target transaction.
+//
+// guard (nil: none) holds what was checked before: the Build's source session and
+// target transaction are checked against it before anything is changed.
 func BuildWithData(ctx context.Context, src, tgt ConnSettings, plan *StructurePlan, x *Selector, tr Transformer,
-	progress func(string)) (*BuildReport, *SelectionResult, error) {
+	guard *BuildGuard, progress func(string)) (*BuildReport, *SelectionResult, error) {
+	// The target first: its transaction takes the locks and checks the target
+	// before the source is loaded, so a second Build into the same schemas (or a
+	// target that is not allowed) stops at once instead of after the selection.
+	// The checks run once more right before the DROP (ExecutePlan).
+	tconn, tx, err := openTargetTx(ctx, tgt)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tconn.Close(context.Background())
+	defer tx.Rollback(context.Background()) // no-op after commit
+	progress("Locking the target schemas...")
+	if _, err := tx.Exec(ctx, buildLockSQL(plan.TargetSchemas())); err != nil {
+		return nil, nil, errors.New(pgMessage(err))
+	}
+	if err := guard.checkTarget(ctx, tx, plan.TargetSchemas()); err != nil {
+		return nil, nil, err
+	}
+
 	progress("Selecting rows on the source...")
 	sess, err := OpenSelection(ctx, src, x, tr)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer sess.Close()
+	if err := guard.checkSource(ctx, sess.tx); err != nil {
+		return nil, sess.Res, err
+	}
 	var copies []CopyTime
 	load := func(ctx context.Context, tx TxExec) error {
 		ptx := tx.(pgTx).tx
@@ -954,7 +1023,7 @@ func BuildWithData(ctx context.Context, src, tgt ConnSettings, plan *StructurePl
 		}
 		return nil
 	}
-	rep, err := BuildTarget(ctx, tgt, plan, load, progress)
+	rep, err := buildInTx(ctx, tx, plan, load, guard, progress)
 	if rep != nil {
 		rep.Copies = copies
 	}
@@ -1032,18 +1101,41 @@ func (t pgTx) Exec(ctx context.Context, sql string) error {
 
 // BuildTarget rebuilds the target schema in one transaction: on an error or a
 // cancel nothing changes in the target.
-func BuildTarget(ctx context.Context, tgt ConnSettings, plan *StructurePlan, load Loader, progress func(string)) (*BuildReport, error) {
-	conn, err := connect(ctx, tgt)
+func BuildTarget(ctx context.Context, tgt ConnSettings, plan *StructurePlan, load Loader, guard *BuildGuard, progress func(string)) (*BuildReport, error) {
+	conn, tx, err := openTargetTx(ctx, tgt)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close(context.Background())
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
 	defer tx.Rollback(context.Background()) // no-op after commit
-	rep, err := ExecutePlan(ctx, pgTx{tx}, plan, load, progress)
+	return buildInTx(ctx, tx, plan, load, guard, progress)
+}
+
+// openTargetTx opens the Build transaction on the target. It may stay open while
+// the source is read: a server-side idle-in-transaction timeout must not end it.
+func openTargetTx(ctx context.Context, tgt ConnSettings) (*pgx.Conn, pgx.Tx, error) {
+	conn, err := connect(ctx, tgt)
+	if err != nil {
+		return nil, nil, err
+	}
+	tx, err := conn.Begin(ctx)
+	if err == nil {
+		_, err = tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = 0")
+	}
+	if err != nil {
+		conn.Close(context.Background())
+		return nil, nil, err
+	}
+	return conn, tx, nil
+}
+
+// buildInTx rebuilds the target in the open transaction and commits it.
+func buildInTx(ctx context.Context, tx pgx.Tx, plan *StructurePlan, load Loader, guard *BuildGuard, progress func(string)) (*BuildReport, error) {
+	var check func(ctx context.Context) error
+	if guard != nil {
+		check = func(ctx context.Context) error { return guard.checkTarget(ctx, tx, plan.TargetSchemas()) }
+	}
+	rep, err := ExecutePlan(ctx, pgTx{tx}, plan, load, check, progress)
 	if err != nil {
 		return rep, err
 	}
@@ -1084,7 +1176,7 @@ func (r SampleReport) NotSampled() map[string]bool {
 // or an exact count; "unknown" is sampled). Each table has a savepoint: a table
 // that fails (e.g. the 60-second statement timeout on very large values) is
 // skipped and reported, the others are still sampled.
-func SampleColumns(ctx context.Context, src ConnSettings, cat *Catalog, limit int, ignored func(string) bool,
+func SampleColumns(ctx context.Context, src ConnSettings, cat *Catalog, limit, textChars int, ignored func(string) bool,
 	progress func(string)) (map[string][]string, SampleReport, error) {
 	rep := SampleReport{Failed: map[string]string{}}
 	conn, err := connect(ctx, src)
@@ -1125,7 +1217,7 @@ func SampleColumns(ctx context.Context, src ConnSettings, cat *Catalog, limit in
 		}
 		progress(fmt.Sprintf("Sampling %d/%d: %s", i+1, len(cat.Names), tn))
 		t0 := time.Now()
-		got, err := sampleTable(ctx, tx, SampleSQL(cat, t, cols, limit), tn, cols)
+		got, err := sampleTable(ctx, tx, SampleSQL(cat, t, cols, limit, textChars), tn, cols)
 		if err != nil {
 			dlog("detect", tn, time.Since(t0), -1, fmt.Sprintf("%d column(s), skipped: %v", len(cols), err))
 			if ctx.Err() != nil {

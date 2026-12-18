@@ -120,6 +120,7 @@ type Loader func(ctx context.Context, tx TxExec) error
 // BuildReport is the outcome of a build.
 type BuildReport struct {
 	Warnings []string
+	Review   []string // definitions to review (StructurePlan.Review)
 	Phases   []PhaseTime
 	Steps    []StepTime // DDL steps of 1 second or more (keys, indexes, foreign keys, ...)
 	Copies   []CopyTime // data copy per table
@@ -133,8 +134,35 @@ type CopyTime struct {
 }
 
 // ExecutePlan rebuilds the target schema inside the open transaction.
-func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, progress func(string)) (*BuildReport, error) {
-	rep := &BuildReport{Warnings: append([]string(nil), p.Warnings...)}
+// buildLockKey is the first half of pgTestBuilder's advisory locks ("PTB!"),
+// so they cannot meet the advisory locks of other applications.
+const buildLockKey = 0x50544221
+
+// dropLockTimeout: how long the DROP of a target schema waits for another
+// session that uses it.
+const dropLockTimeout = "30s"
+
+// buildLockSQL takes one transaction-level advisory lock per target schema, in
+// sorted order: a second Build into any of the same schemas (GUI or command
+// line, also with an overlapping set) stops at once. Advisory locks are per
+// database, so the same name in another database does not count.
+func buildLockSQL(schemas []string) string {
+	var b strings.Builder
+	b.WriteString("DO $$BEGIN\n")
+	for _, s := range sortedCopy(schemas) {
+		fmt.Fprintf(&b, "  IF NOT pg_try_advisory_xact_lock(%d, hashtext(%s)) THEN\n"+
+			"    RAISE EXCEPTION 'another Build into schema %% is running', %s USING ERRCODE = '55P03';\n  END IF;\n",
+			buildLockKey, quoteLiteral(s), quoteLiteral(s))
+	}
+	b.WriteString("END$$")
+	return b.String()
+}
+
+// ExecutePlan rebuilds the target schema inside the open transaction. guard (may
+// be nil) runs after the locks and before the first destructive statement: the
+// checks of BuildGuard on this transaction.
+func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, guard func(ctx context.Context) error, progress func(string)) (*BuildReport, error) {
+	rep := &BuildReport{Warnings: append([]string(nil), p.Warnings...), Review: append([]string(nil), p.Review...)}
 	say := func(s string) {
 		if progress != nil {
 			progress(s)
@@ -153,24 +181,39 @@ func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, 
 		"SET LOCAL maintenance_work_mem = '1GB'",
 		"SET LOCAL work_mem = '256MB'",
 		"SELECT set_config('search_path', " + quoteLiteral(p.searchPath()) + ", true)",
-		// One Build per set of target schemas at a time (GUI or command line):
-		// a second one stops here instead of overwriting the first.
-		"DO $$BEGIN IF NOT pg_try_advisory_xact_lock(hashtext(" + quoteLiteral("pgTestBuilder:"+strings.Join(sortedCopy(p.TargetSchemas()), ",")) +
-			")) THEN RAISE EXCEPTION 'another Build into these target schemas is running'; END IF; END$$",
 	} {
 		say(firstLine(s))
 		if err := tx.Exec(ctx, s); err != nil {
 			return rep, fmt.Errorf("%s: %w", s, err)
 		}
 	}
+	say("Locking the target schemas")
+	if err := tx.Exec(ctx, buildLockSQL(p.TargetSchemas())); err != nil {
+		return rep, errors.New(pgMessage(err))
+	}
+	if guard != nil {
+		say("Checking the target again")
+		if err := guard(ctx); err != nil {
+			return rep, err
+		}
+	}
 	// all target schemas first: foreign keys and views may point from one to another
+	if err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+dropLockTimeout+"'"); err != nil {
+		return rep, err
+	}
 	for _, t := range p.TargetSchemas() {
 		for _, sql := range []string{"DROP SCHEMA IF EXISTS " + quoteIdent(t) + " CASCADE", "CREATE SCHEMA " + quoteIdent(t)} {
 			say(sql)
 			if err := tx.Exec(ctx, sql); err != nil {
+				if sqlState(err) == "55P03" {
+					return rep, fmt.Errorf("another session is using schema %s (waited %s): close it and try again", t, dropLockTimeout)
+				}
 				return rep, fmt.Errorf("%s: %w", sql, err)
 			}
 		}
+	}
+	if err := tx.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
+		return rep, err
 	}
 	phase := func(name string, steps []Step, retry bool) error {
 		w, err := RunSteps(ctx, tx, steps, retry, func(done, total int, s Step) {

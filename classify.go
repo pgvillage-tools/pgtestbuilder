@@ -22,6 +22,15 @@ var classOrder = []Class{ClassFull, ClassDriving, ClassFollow, ClassParent, Clas
 // CopiesRows: the class copies rows (not Structure only or Ignore).
 func (c Class) CopiesRows() bool { return c != ClassStructure && c != ClassIgnore }
 
+// tableCopiesRows (1.5.0, BUG-004): the one rule for GUI and CLI. A table gets
+// rows unless its class is Structure only or Ignore; a table without a choice
+// counts as copied. Masking, the release check, bulk actions, policy changes and
+// Detect all use it.
+func tableCopiesRows(choices map[string]*TableChoice, table string) bool {
+	ch := choices[table]
+	return ch == nil || ch.Class.CopiesRows()
+}
+
 func (c Class) Label() string {
 	switch c {
 	case ClassFull:

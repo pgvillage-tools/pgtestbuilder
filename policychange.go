@@ -70,7 +70,7 @@ func (u *appUI) checkPolicyChange() {
 		return
 	}
 	changes := policyDiff(u.prof.PolicyFingerprint, u.prof.PolicySuggestions, u.currentSuggestions(), u.prof.ColumnRules,
-		func(id string) bool { return u.cols[id] != nil }, func(id string) bool { return u.tableIgnored(tableOfColumn(id)) })
+		func(id string) bool { return u.cols[id] != nil }, func(id string) bool { return u.tableGetsNoRows(tableOfColumn(id)) })
 	u.policyChanges = changes
 	u.log("Masking policy: " + u.policyStatus())
 	if len(changes) == 0 {
@@ -113,7 +113,7 @@ func (u *appUI) checkDetectChanges(oldCols map[string]*ColInfo) {
 	before := policySuggestions(u.cat, u.policy, oldCols)
 	after := u.currentSuggestions()
 	changes := policyDiff("detect", before, after, u.prof.ColumnRules,
-		func(id string) bool { return u.cols[id] != nil }, func(id string) bool { return u.tableIgnored(tableOfColumn(id)) })
+		func(id string) bool { return u.cols[id] != nil }, func(id string) bool { return u.tableGetsNoRows(tableOfColumn(id)) })
 	if len(changes) == 0 {
 		u.log("Content detection: no change in the suggested methods")
 		return
@@ -180,13 +180,12 @@ func (u *appUI) updateRules(changes []PolicyChange, reason, logPrefix string) {
 		if !ok {
 			continue
 		}
-		method := r.Method
 		// keep a locale set on the column
 		if old, had := u.prof.ColumnRules[c.Column]; had {
 			r.Locale, r.LocaleFrom = old.Locale, old.LocaleFrom
 		}
 		u.prof.ColumnRules[c.Column] = r
-		u.log(fmt.Sprintf("Masking rule: %s → %s (%s)", c.Column, method, reason))
+		u.log(fmt.Sprintf("Masking rule: %s → %s (%s)", c.Column, keyText(ruleKey(r)), reason))
 		n++
 	}
 	u.log(fmt.Sprintf("%s: %d rules updated to the new suggestions; save the profile to keep them", logPrefix, n))

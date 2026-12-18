@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,8 +56,14 @@ type Profile struct {
 
 	// Content detection (Detect) results, kept so the tool remembers which columns
 	// are sensitive by their content (e.g. JSON with emails) after a restart.
-	DetectedAt *time.Time              `json:"detected_at,omitempty"`
-	Detected   map[string]DetectedInfo `json:"detected,omitempty"` // per "table.column"
+	DetectedAt *time.Time `json:"detected_at,omitempty"`
+	// SavedBy and SavedAt (1.5.0, SEC-004): who saved the profile last, and when.
+	SavedBy  string                  `json:"saved_by,omitempty"`
+	SavedAt  *time.Time              `json:"saved_at,omitempty"`
+	Detected map[string]DetectedInfo `json:"detected,omitempty"` // per "table.column"
+	// DetectedColumns (1.5.0): every column and its type at the last Detect, so the
+	// release check (strict privacy mode) sees columns added or changed since.
+	DetectedColumns map[string]string `json:"detected_columns,omitempty"`
 	// The masking policy the rules were last saved with: its fingerprint and what
 	// it suggested per sensitive-looking column ("category:method"). On the next
 	// load a changed policy is compared with this (see checkPolicyChange).
@@ -85,14 +90,12 @@ func NewProfile(src ConnSettings) *Profile {
 	}
 }
 
-var unsafeFileChars = regexp.MustCompile(`[^A-Za-z0-9._+-]+`)
-
 // ProfileFileName gives one file per source database and schema (set),
 // e.g. "localhost_5432_postgres_nibble.json" or
 // "localhost_5432_postgres_nibent_core+fleet+hr.json".
 func ProfileFileName(src ConnSettings) string {
 	name := strings.Join([]string{src.Host, src.Port, src.Database, schemaSetName(src.SchemaList())}, "_")
-	return unsafeFileChars.ReplaceAllString(name, "-") + ".json"
+	return safeFileName(name) + ".json"
 }
 
 // LoadProfile returns (nil, nil) when the file does not exist yet.
@@ -137,6 +140,8 @@ func LoadProfile(path string) (*Profile, error) {
 // Save writes the profile via a temporary file, so a crash never leaves half a file.
 func (p *Profile) Save(path string) error {
 	p.Version = profileVersion
+	now := time.Now()
+	p.SavedBy, p.SavedAt = osUser(), &now
 	if err := mkdirData(filepath.Dir(path)); err != nil {
 		return err
 	}
@@ -238,4 +243,16 @@ func ParsePercent(s string) (float64, error) {
 
 func fmtPercent(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// SavedText: "robert, 2026-12-18 12:01" ("" = not recorded, a profile from
+// before 1.5.0).
+func (p *Profile) SavedText() string {
+	if p == nil || p.SavedBy == "" {
+		return ""
+	}
+	if p.SavedAt == nil {
+		return p.SavedBy
+	}
+	return p.SavedBy + ", " + p.SavedAt.Format("2006-01-02 15:04")
 }
