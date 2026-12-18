@@ -36,7 +36,7 @@
       "method": "fake_first_name"
     },
     "free_text": {
-      "method": "scrub"
+      "method": "lorem"
     },
     "full_name": {
       "method": "fake_full_name"
@@ -57,7 +57,10 @@
       "method": "fake_ip"
     },
     "json_pii": {
-      "method": "json"
+      "method": "json",
+      "options": {
+        "allow": []
+      }
     },
     "last_name": {
       "method": "fake_last_name"

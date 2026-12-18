@@ -81,9 +81,11 @@ func policySuggestions(cat *Catalog, pol *MaskPolicy, cols map[string]*ColInfo) 
 		if ci.Category == "" {
 			continue
 		}
-		m, _, ok := suggestMethod(cat, pol, ci)
+		m, cr, ok := suggestMethod(cat, pol, ci)
 		if !ok {
 			m = "-"
+		} else if m == cr.Method {
+			m = ruleKey(ColumnRule{Method: m, Options: cr.Options})
 		}
 		out[id] = ci.Category + ":" + m
 	}
@@ -103,7 +105,7 @@ func policyDiff(oldFP string, old, cur map[string]string, rules map[string]Colum
 			if ignored(id) {
 				continue
 			}
-			rule := rules[id].Method
+			rule := ruleKey(rules[id])
 			if m := methodOf(s); rule != m && rule != "keep" && rule != "not_sensitive" && m != "-" {
 				changes = append(changes, PolicyChange{Column: id, New: s, Rule: rule})
 			}
@@ -123,10 +125,10 @@ func policyDiff(oldFP string, old, cur map[string]string, rules map[string]Colum
 				continue
 			}
 			if o, n := old[id], cur[id]; o != n {
-				if n != "" && rules[id].Method == methodOf(n) {
+				if n != "" && ruleKey(rules[id]) == methodOf(n) {
 					continue // the rule already is the new suggestion
 				}
-				changes = append(changes, PolicyChange{Column: id, Old: o, New: n, Rule: rules[id].Method})
+				changes = append(changes, PolicyChange{Column: id, Old: o, New: n, Rule: ruleKey(rules[id])})
 			}
 		}
 	}
@@ -139,6 +141,29 @@ func tableOfColumn(id string) string {
 		return id[:i]
 	}
 	return id
+}
+
+// ruleKey is the method as the policy change check compares it. JSON with an
+// allowlist (1.5.0, full replacement) differs from JSON without one (partial
+// masking), so the switch from one to the other shows up as a change.
+func ruleKey(r ColumnRule) string {
+	if r.Method == "json" {
+		if _, ok := jsonAllowList(r.Options); ok {
+			return "json+allow"
+		}
+	}
+	return r.Method
+}
+
+// keyText shows a ruleKey in the window and the Log.
+func keyText(k string) string {
+	switch k {
+	case "json+allow":
+		return "json (allowlist)"
+	case "json":
+		return "json (all strings)"
+	}
+	return k
 }
 
 func methodOf(s string) string {
@@ -164,17 +189,17 @@ func (c PolicyChange) updatable() bool {
 }
 
 func (c PolicyChange) text() string {
-	rule := c.Rule
+	rule := keyText(c.Rule)
 	if rule == "" {
 		rule = "no rule"
 	}
 	switch {
 	case c.Old == "" && c.New != "" && c.Rule == "" && c.updatable():
-		return fmt.Sprintf("%s: newly sensitive-looking (%s), suggested %s; no rule yet", c.Column, catOf(c.New), methodOf(c.New))
+		return fmt.Sprintf("%s: newly sensitive-looking (%s), suggested %s; no rule yet", c.Column, catOf(c.New), keyText(methodOf(c.New)))
 	case c.Old == "" && c.New != "" && c.Rule == "":
 		return fmt.Sprintf("%s: newly sensitive-looking (%s); no rule yet", c.Column, catOf(c.New))
 	case c.Old == "" && c.New != "":
-		return fmt.Sprintf("%s: suggested %s (%s), rule is %s", c.Column, methodOf(c.New), catOf(c.New), rule)
+		return fmt.Sprintf("%s: suggested %s (%s), rule is %s", c.Column, keyText(methodOf(c.New)), catOf(c.New), rule)
 	case c.New == "":
 		return fmt.Sprintf("%s: no longer sensitive-looking (was %s), rule is %s", c.Column, catOf(c.Old), rule)
 	}
@@ -182,5 +207,5 @@ func (c PolicyChange) text() string {
 	if o := catOf(c.Old); o != cat {
 		cat = o + " → " + cat // e.g. Detect found company names instead of person names
 	}
-	return fmt.Sprintf("%s: suggestion %s → %s (%s), rule is %s", c.Column, methodOf(c.Old), methodOf(c.New), cat, rule)
+	return fmt.Sprintf("%s: suggestion %s → %s (%s), rule is %s", c.Column, keyText(methodOf(c.Old)), keyText(methodOf(c.New)), cat, rule)
 }

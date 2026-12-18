@@ -46,6 +46,9 @@ type maskingView struct {
 func (u *appUI) policyDir() string { return filepath.Join(filepath.Dir(u.profDir), "policies") }
 func (u *appUI) auditDir() string  { return filepath.Join(filepath.Dir(u.profDir), "audit") }
 
+// registryDir holds targets.json (the registered test targets), next to profiles/.
+func (u *appUI) registryDir() string { return filepath.Dir(u.profDir) }
+
 func newMaskingView(u *appUI) *maskingView {
 	mv := &maskingView{u: u}
 	bold := fyne.TextStyle{Bold: true}
@@ -208,12 +211,9 @@ func (u *appUI) setMaskLocale(l string) {
 	u.log("Masking locale for this database: " + l)
 }
 
-// tableIgnored: the table gets no rows (Ignore, or Structure only), so its
+// tableGetsNoRows: the table gets no rows (Ignore, or Structure only), so its
 // columns are not masked, sampled or listed for a rule.
-func (u *appUI) tableIgnored(t string) bool {
-	ch := u.choices[t]
-	return ch != nil && !ch.Class.CopiesRows()
-}
+func (u *appUI) tableGetsNoRows(t string) bool { return !tableCopiesRows(u.choices, t) }
 
 // maskPlan gives the masking decisions as the Build will make them (incl. key
 // groups); it is cached until the next change.
@@ -227,7 +227,7 @@ func (u *appUI) maskPlan() *Masker {
 // maskStatus describes a column's masking state; warn = sensitive-looking and
 // copied unmasked.
 func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
-	if u.tableIgnored(ci.Table) {
+	if u.tableGetsNoRows(ci.Table) {
 		if u.classOf(ci.Table) == ClassStructure {
 			return "Structure only: no rows copied", false
 		}
@@ -242,18 +242,28 @@ func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
 			switch mc.Status {
 			case MaskMasked:
 				if mc.Method == "json" {
-					if n := len(jsonPaths(mc.Options)); n > 0 {
+					if allow, ok := jsonAllowList(mc.Options); ok {
+						if len(allow) == 0 {
+							label += " (allowlist: every value replaced)"
+						} else {
+							label += fmt.Sprintf(" (allowlist: %d kept)", len(allow))
+						}
+					} else if n := len(jsonPaths(mc.Options)); n > 0 {
 						label += fmt.Sprintf(" (%d paths)", n)
 					} else {
 						label += " (all strings)"
 					}
 				}
 				st := "masked: " + label
+				if mc.Partial {
+					st = "partially masked: " + label
+				}
 				if mc.Via != "" {
 					st = "masked via " + mc.Via + " (" + label + ")"
 				}
 				if mc.Note != "" {
-					st += "; " + mc.Note
+					// the partial note repeats "partially masked" (1.5.0)
+					st += "; " + strings.TrimPrefix(mc.Note, "partially masked: ")
 					if !infoNote(mc.Note) {
 						st = "⚠ " + st
 					}
@@ -263,7 +273,7 @@ func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
 				if mc.Note != "" {
 					return "kept by DBA: " + mc.Note, false
 				}
-				return "kept by DBA", false
+				return "⚠ kept without a reason (the release check asks for one)", true
 			case MaskNotSensitive:
 				return "not sensitive (DBA)", false
 			case MaskNotApplied:
@@ -294,7 +304,7 @@ func (u *appUI) maskCounts() MaskCounts {
 		return c
 	}
 	for _, ci := range u.cols {
-		if u.tableIgnored(ci.Table) {
+		if u.tableGetsNoRows(ci.Table) {
 			continue
 		}
 		c.Columns++
@@ -378,8 +388,22 @@ func (mv *maskingView) rebuild() {
 
 func (mv *maskingView) updateSummary() {
 	c := mv.u.maskCounts()
-	mv.summary.SetText(fmt.Sprintf("%d columns · %d sensitive-looking · %d with a rule · %d ⚠ copied unmasked (no usable rule) · %d key columns",
-		c.Columns, c.Sensitive, c.WithRule, c.Warnings, c.Keys))
+	text := fmt.Sprintf("%d columns · %d sensitive-looking · %d with a rule · %d ⚠ copied unmasked (no usable rule) · %d key columns",
+		c.Columns, c.Sensitive, c.WithRule, c.Warnings, c.Keys)
+	if mv.u.cat != nil && mv.u.prof != nil {
+		// the release check of the Build, so problems show before Build is clicked
+		rc := mv.u.releaseCheck()
+		mode := ""
+		if rc.Strict {
+			mode = " (strict)"
+		}
+		if rc.OK() {
+			text += " · release check" + mode + ": passed"
+		} else {
+			text += fmt.Sprintf(" · ⚠ release check%s: %d problem(s)", mode, len(rc.Problems))
+		}
+	}
+	mv.summary.SetText(text)
 }
 
 func (mv *maskingView) updateRow(id widget.ListItemID, o fyne.CanvasObject) {
@@ -413,7 +437,7 @@ func (mv *maskingView) updateRow(id widget.ListItemID, o fyne.CanvasObject) {
 	if btn.Text != cur {
 		btn.SetText(cur)
 	}
-	if u.tableIgnored(ci.Table) {
+	if u.tableGetsNoRows(ci.Table) {
 		btn.Disable()
 	} else {
 		btn.Enable()
@@ -450,7 +474,8 @@ func buttonLabel(label string) string {
 	return label
 }
 
-func (u *appUI) setMaskRule(colID, label string, counter bool) {
+func (u *appUI) setMaskRule(colID, label string, counter bool, reason string) {
+	reason = strings.TrimSpace(reason)
 	if label == methodNone {
 		if _, ok := u.prof.ColumnRules[colID]; !ok {
 			return
@@ -464,10 +489,10 @@ func (u *appUI) setMaskRule(colID, label string, counter bool) {
 		}
 		counter = counter && counterAllowed(m.Name, "")
 		r := u.prof.ColumnRules[colID]
-		if r.Method == m.Name && optBool(r.Options, "counter") == counter {
+		if r.Method == m.Name && optBool(r.Options, "counter") == counter && r.Reason == reason {
 			return
 		}
-		r = ColumnRule{Method: m.Name}
+		r = ColumnRule{Method: m.Name, Reason: reason}
 		if ci := u.cols[colID]; ci != nil && u.policy != nil {
 			if cr, ok := u.policy.Categories[ci.Category]; ok && cr.Method == m.Name {
 				r.Options = cr.Options // the policy's default options for this category
@@ -480,6 +505,9 @@ func (u *appUI) setMaskRule(colID, label string, counter bool) {
 		what := m.Label
 		if counter {
 			what += " + counter"
+		}
+		if reason != "" {
+			what += " (" + reason + ")"
 		}
 		u.log(fmt.Sprintf("Masking rule: %s → %s", colID, what))
 	}
@@ -509,7 +537,7 @@ func (u *appUI) applyMaskSuggestions() {
 	}
 	set, skipped, fallback := 0, 0, 0
 	for _, ci := range u.cols {
-		if ci.Category == "" || u.tableIgnored(ci.Table) {
+		if ci.Category == "" || u.tableGetsNoRows(ci.Table) {
 			continue
 		}
 		if _, ok := u.prof.ColumnRules[ci.ID()]; ok {
@@ -547,7 +575,7 @@ func (u *appUI) onDetect() {
 	src, cat, limit, pol := u.src, u.cat, u.policy.SampleRows, u.policy
 	ignored := map[string]bool{}
 	for _, n := range cat.Names {
-		if u.tableIgnored(n) {
+		if u.tableGetsNoRows(n) {
 			ignored[n] = true
 		}
 	}
@@ -558,7 +586,7 @@ func (u *appUI) onDetect() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		samples, rep, err := SampleColumns(ctx, src, cat, limit, func(t string) bool { return ignored[t] }, func(s string) {
+		samples, rep, err := SampleColumns(ctx, src, cat, limit, pol.textChars(), func(t string) bool { return ignored[t] }, func(s string) {
 			fyne.Do(func() { u.status.SetText(s) })
 		})
 		outcome := "done"
@@ -642,7 +670,7 @@ func (u *appUI) newMasker() (*Masker, error) {
 	if u.cat == nil || u.prof == nil {
 		return nil, fmt.Errorf("no source schema loaded")
 	}
-	return NewMasker(u.cat, u.cols, u.prof, u.policy, func(t string) bool { return !u.tableIgnored(t) }, "pg_temp")
+	return NewMasker(u.cat, u.cols, u.prof, u.policy, func(t string) bool { return !u.tableGetsNoRows(t) }, "pg_temp")
 }
 
 // storeDetection keeps the content detection results in the profile: every
@@ -651,6 +679,7 @@ func (u *appUI) storeDetection(samples map[string][]string, kept map[string]Dete
 	now := time.Now()
 	u.prof.DetectedAt = &now
 	u.prof.Detected = map[string]DetectedInfo{}
+	u.prof.DetectedColumns = detectedColumns(u.cat)
 	for id, d := range kept {
 		u.prof.Detected[id] = d // tables not sampled this time
 	}
@@ -766,6 +795,16 @@ func (u *appUI) detectNote() string {
 	return "Content detection: last run " + u.prof.DetectedAt.Format("2006-01-02 15:04") + "."
 }
 
+// releaseCheck runs the release check on the profile as it is now (release.go).
+func (u *appUI) releaseCheck() ReleaseCheck {
+	m, err := u.newMasker()
+	if err != nil {
+		return ReleaseCheck{Problems: []ReleaseProblem{{Kind: RelNotApplied, Text: "masking: " + err.Error()}}}
+	}
+	return CheckRelease(releaseInput{cat: u.cat, masker: m, prof: u.prof, pol: u.policy,
+		copied: func(t string) bool { return !u.tableGetsNoRows(t) }, newProfile: u.profNew})
+}
+
 // maskBuildNote is shown in the Build confirmation.
 func (u *appUI) maskBuildNote() string {
 	m, err := u.newMasker()
@@ -773,7 +812,8 @@ func (u *appUI) maskBuildNote() string {
 		return "Masking: " + err.Error()
 	}
 	c := m.Counts()
-	note := fmt.Sprintf("Masking: %d columns masked, %d kept, %d not sensitive.", c[MaskMasked], c[MaskKept], c[MaskNotSensitive])
+	note := fmt.Sprintf("Masking: %d columns masked (%d of them only partially), %d kept, %d not sensitive.",
+		c[MaskMasked], m.PartialCount(), c[MaskKept], c[MaskNotSensitive])
 	if n := c[MaskNoRule] + c[MaskNotApplied]; n > 0 {
 		note += fmt.Sprintf("\n⚠ %d sensitive-looking columns are copied UNMASKED (see the Masking tab and the Log).", n)
 	}
@@ -827,54 +867,124 @@ func (u *appUI) chooseMaskMethod(colID string) {
 	}
 	scroll := container.NewVScroll(radio)
 	scroll.SetMinSize(fyne.NewSize(360, 420))
+	// the DBA's reason (1.5.0): required for Keep, optional otherwise; in the audit report
+	curReason := u.prof.ColumnRules[colID].Reason
+	reason := widget.NewEntry()
+	reason.SetText(curReason)
+	reason.SetPlaceHolder("why this method (goes into the audit report)")
+	reasonBox := container.NewVBox(widget.NewLabel("Reason (required for Keep):"), reason)
+	keepLabel := methodByName("keep").Label
+	// keepOK: Keep copies the column unmasked, so it needs the DBA's reason
+	keepOK := func(label string, say func(string)) bool {
+		if label == keepLabel && strings.TrimSpace(reason.Text) == "" {
+			say("Keep copies the column unmasked: type the reason (it goes into the audit report).")
+			u.w.Canvas().Focus(reason)
+			return false
+		}
+		return true
+	}
 	if ci.Family != "json" {
-		d := dialog.NewCustomConfirm("Masking method", "Set", "Cancel",
-			container.NewBorder(widget.NewLabel(info), counter, nil, nil, scroll), func(ok bool) {
-				if ok && radio.Selected != "" && (radio.Selected != cur || counter.Checked != curCounter) {
-					u.setMaskRule(colID, radio.Selected, counter.Checked)
+		d := formDialog(u.w, "Masking method", "Set",
+			container.NewBorder(widget.NewLabel(info), container.NewVBox(counter, reasonBox), nil, nil, scroll), func(say func(string)) bool {
+				if radio.Selected == "" || (radio.Selected == cur && counter.Checked == curCounter && reason.Text == curReason) {
+					return true
 				}
-			}, u.w)
+				if !keepOK(radio.Selected, say) {
+					return false
+				}
+				u.setMaskRule(colID, radio.Selected, counter.Checked, reason.Text)
+				return true
+			})
 		d.Show()
 		return
 	}
 
-	// JSON column: optional paths for the "JSON paths" method.
+	// JSON column (1.5.0): three ways for the JSON method.
 	jsonLabel := methodByName("json").Label
+	const (
+		modeAllow = "Allowlist: only these paths kept, every other value replaced"
+		modeAuto  = "All strings (partial): keys like email get their method, other strings scrubbed"
+		modePaths = "Paths (partial): only the listed paths masked"
+	)
+	curOpts := u.prof.ColumnRules[colID].Options
 	paths := widget.NewMultiLineEntry()
-	paths.SetPlaceHolder("$.contact.email = fake_email\n$.contact.phone = fake_phone")
 	paths.TextStyle = fyne.TextStyle{Monospace: true}
-	paths.SetText(pathsText(u.prof.ColumnRules[colID].Options))
+	mode := widget.NewRadioGroup([]string{modeAllow, modeAuto, modePaths}, nil)
+	help := widget.NewLabel("")
+	help.Wrapping = fyne.TextWrapWord
+	mode.OnChanged = func(m string) {
+		switch m {
+		case modeAllow:
+			paths.SetPlaceHolder("$.id\n$.contact.country")
+			help.SetText("One path per line that may stay as it is (everything below it too). Every other string " +
+				"becomes filler text, every other number NULL; the structure stays. Empty = every value replaced.")
+		case modePaths:
+			paths.SetPlaceHolder("$.contact.email = fake_email\n$.contact.phone = fake_phone")
+			help.SetText("One per line: path = method. Only the listed paths are masked; the rest stays as it is.")
+		default:
+			paths.SetPlaceHolder("")
+			help.SetText("No paths: keys like email or phone get their method, other strings are scrubbed; " +
+				"numbers under other keys stay. Names without a pattern are not found.")
+		}
+	}
+	if allow, ok := jsonAllowList(curOpts); ok {
+		paths.SetText(strings.Join(allow, "\n"))
+		mode.SetSelected(modeAllow)
+	} else if len(jsonPaths(curOpts)) > 0 {
+		paths.SetText(pathsText(curOpts))
+		mode.SetSelected(modePaths)
+	} else if _, has := u.prof.ColumnRules[colID]; has {
+		mode.SetSelected(modeAuto)
+	} else {
+		mode.SetSelected(modeAllow)
+	}
 	fill := widget.NewButton("Fill from Detect", func() {
 		paths.SetText(u.detectedPathsText(ci))
+		mode.SetSelected(modePaths)
 		radio.SetSelected(jsonLabel)
 	})
 	if len(ci.JSONPaths) == 0 {
 		fill.Disable()
 	}
-	help := widget.NewLabel("Paths (for " + jsonLabel + "), one per line: path = method.\n" +
-		"Empty = all strings: keys like email or phone get their method, other strings are scrubbed.\n" +
-		"Paths are much faster, but only the paths listed are masked.")
-	pathsBox := container.NewBorder(container.NewVBox(widget.NewSeparator(), help), container.NewHBox(fill), nil, nil, paths)
+	pathsBox := container.NewBorder(container.NewVBox(widget.NewSeparator(), mode, help), container.NewVBox(container.NewHBox(fill), reasonBox), nil, nil, paths)
 	split := container.NewVSplit(scroll, pathsBox)
 	split.SetOffset(0.55)
-	d := dialog.NewCustomConfirm("Masking method", "Set", "Cancel",
-		container.NewBorder(widget.NewLabel(info), nil, nil, nil, split), func(ok bool) {
-			if !ok || radio.Selected == "" {
-				return
+	d := formDialog(u.w, "Masking method", "Set",
+		container.NewBorder(widget.NewLabel(info), nil, nil, nil, split), func(say func(string)) bool {
+			if radio.Selected == "" {
+				return true
 			}
 			if radio.Selected != jsonLabel {
-				if radio.Selected != cur {
-					u.setMaskRule(colID, radio.Selected, false)
+				if radio.Selected != cur || reason.Text != curReason {
+					if !keepOK(radio.Selected, say) {
+						return false
+					}
+					u.setMaskRule(colID, radio.Selected, false, reason.Text)
 				}
-				return
+				return true
 			}
-			p, err := parsePaths(paths.Text)
-			if err != nil {
-				dialog.ShowError(err, u.w)
-				return
+			var opts map[string]any
+			switch mode.Selected {
+			case modeAllow:
+				list := parseAllowPaths(paths.Text)
+				allow := make([]any, len(list))
+				for i, x := range list {
+					allow[i] = x
+				}
+				opts = map[string]any{"allow": allow}
+			case modePaths:
+				p, err := parsePaths(paths.Text)
+				if err != nil {
+					say(err.Error())
+					return false
+				}
+				if len(p) > 0 {
+					opts = map[string]any{"paths": p}
+				}
 			}
-			u.setJSONRule(colID, p)
-		}, u.w)
+			u.setJSONRule(colID, opts, reason.Text)
+			return true
+		})
 	d.Resize(fyne.NewSize(620, 720))
 	d.Show()
 }
@@ -951,15 +1061,31 @@ func parsePaths(text string) (map[string]any, error) {
 	return out, nil
 }
 
-// setJSONRule sets the json method with paths (none = all strings).
-func (u *appUI) setJSONRule(colID string, paths map[string]any) {
-	r := ColumnRule{Method: "json"}
-	if len(paths) > 0 {
-		r.Options = map[string]any{"paths": paths}
+// parseAllowPaths reads the allowlist: one path per line ("$" = the whole document).
+func parseAllowPaths(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if p, _, ok := strings.Cut(line, "="); ok {
+			line = strings.TrimSpace(p) // a "path = method" line from Fill from Detect: the path
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, normAllowPath(line))
 	}
+	return out
+}
+
+// setJSONRule sets the json method with its options: an allowlist ("allow"),
+// paths ("paths"), or none (all strings); reason is the DBA's reason.
+func (u *appUI) setJSONRule(colID string, opts map[string]any, reason string) {
+	r := ColumnRule{Method: "json", Options: opts, Reason: strings.TrimSpace(reason)}
 	u.prof.ColumnRules[colID] = r
-	if len(paths) > 0 {
-		u.log(fmt.Sprintf("Masking rule: %s → JSON paths (%d)", colID, len(paths)))
+	if allow, ok := jsonAllowList(opts); ok {
+		u.log(fmt.Sprintf("Masking rule: %s → JSON allowlist (%d path(s) kept)", colID, len(allow)))
+	} else if n := len(jsonPaths(opts)); n > 0 {
+		u.log(fmt.Sprintf("Masking rule: %s → JSON paths (%d)", colID, n))
 	} else {
 		u.log("Masking rule: " + colID + " → JSON (all strings)")
 	}
@@ -1014,4 +1140,18 @@ func (u *appUI) onNewLocale() {
 	}, u.w)
 	d.Resize(fyne.NewSize(420, 200))
 	d.Show()
+}
+
+// detectedColumns: every column with its type, as Detect saw the schema.
+func detectedColumns(cat *Catalog) map[string]string {
+	out := map[string]string{}
+	if cat == nil {
+		return out
+	}
+	for _, tn := range cat.Names {
+		for _, c := range cat.Tables[tn].Columns {
+			out[tn+"."+c.Name] = c.Type
+		}
+	}
+	return out
 }

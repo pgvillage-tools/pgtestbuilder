@@ -540,7 +540,7 @@ func (u *appUI) suggestions() (shown []VFKSuggestion, ignored int) {
 		return nil, 0
 	}
 	for _, s := range SuggestVirtualFKs(u.cat, u.prof.VirtualFKs, u.prof.Rejected) {
-		if u.tableIgnored(s.V.Child) || u.tableIgnored(s.V.Parent) {
+		if u.tableGetsNoRows(s.V.Child) || u.tableGetsNoRows(s.V.Parent) {
 			ignored++
 			continue
 		}

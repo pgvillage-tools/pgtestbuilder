@@ -59,8 +59,12 @@ column. A policy contains:
     "credit_card": { "method": "partial", "keep_last": 4 },
     "ip_address":  { "method": "fake_ip" },
     "salary":      { "method": "noise", "percent": 10 },
-    "free_text":   { "method": "scrub" }
+    "free_text":   { "method": "lorem" },
+    "json_pii":    { "method": "json", "options": { "allow": [] } }
   },
+  "strict_privacy": false,
+  "possibly_sensitive_floor": { "min_values": 3, "min_share": 0.01 },
+  "sample_text_chars": 4000,
   "name_detectors": [
     { "pattern": "(^|_)(e_?mail|mail_?address|emailadres)($|_)", "category": "email" },
     { "pattern": "(^|_)(first_?name|voornaam|roepnaam)($|_)",   "category": "first_name" },
@@ -158,7 +162,8 @@ Added in November 2026 (also merged into an existing `policies/default.json`):
 | `full_name` | also `third_party_name`, `driver_name`, `contact_person`, `partner_name`, `employee_name`, `customer_name`, `beneficiary` / `begunstigde` (exact names, not every `…_name`) | `fake_full_name` |
 | `address` | a whole address in one text column: `from_address`, `to_address`, `home_address`, `delivery_address`, `bezoekadres`, … | `fake_address` |
 | `salary` | also `gross`, `net`, `bruto`, `netto`, `pension`, `bonus`, `loonheffing` – numeric columns in pay tables only (`payslip`, `payroll`, `salar…`, `loon`, `contract`) | `noise` |
-| `free_text` | also `reason` / `reden`, `summary` / `samenvatting`, `feedback`, `explanation`, `motivation`, `evaluation` / `beoordeling` | `scrub` |
+| `free_text` | also `reason` / `reden`, `summary` / `samenvatting`, `feedback`, `explanation`, `motivation`, `evaluation` / `beoordeling` | `lorem` (1.5.0; was `scrub`) |
+| `free_text` | health, personnel and money (1.5.0, added in memory to a policy file without it): `diagnose`, `behandeling`, `medisch`, `verzuim`, `ziekte`, `ziekmelding`, `beoordeling`, `functioneringsgesprek`, `schuld`, `beslag`, `loonbeslag`, `diagnosis`, `treatment`, `medical`, `sick_leave`, `sickness`, `illness`, `appraisal`, `performance_review`, `debt`, `garnishment`, `befund`, `behandlung`, `krankheit`, `krankmeldung`, `beurteilung`, `pfändung` | `lorem` |
 
 Added later in November 2026 for the local column names of the pgdemo country templates
 (BE, DE, UK; also merged into an existing `policies/default.json`):
@@ -185,7 +190,14 @@ original is kept when it has one. Also new: the contact person of a company (`co
 
 `scrub` replaces what it can recognise by pattern (emails, phone numbers, IBANs, card numbers,
 IP addresses, BSNs, street + number, postcode + town). Names without such a pattern ("Klaas de
-Boer") are not found in free text.
+Boer") are not found in free text. That is why, since 1.5.0, the default for free text is
+`lorem` (the whole text replaced) and `scrub` is a deliberate choice; a column masked with
+`scrub` is reported as **partially masked** (see section 11).
+
+**The sample** (1.5.0): Detect reads about 1,000 rows spread over the whole table
+(`TABLESAMPLE BERNOULLI` up to a million rows, `TABLESAMPLE SYSTEM` above; small tables and
+tables without statistics completely, up to the limit); before 1.5.0 it read the first rows as
+stored. Text values are read up to `sample_text_chars` (policy; default 4,000).
 
 Each suggestion shows its reason, e.g. *"name matches email"* or *"62 % of 1,000 sampled values
 are valid IBANs"*. Sampling reads real values on the source; only the match counts are kept.
@@ -224,7 +236,7 @@ an SQL text, `pg_stat_activity` or the server log.
 | `shuffle` | real values, permuted between the copied rows | – | no |
 | `scrub` | free text: emails, phone numbers, IBANs, BSNs etc. inside the text replaced by fake values | detectors | no |
 | `lorem` | free text replaced by filler text of similar length | – | no |
-| `json` | apply methods to paths inside JSON/JSONB, e.g. `$.contact.email` | path → method | no |
+| `json` | JSON/JSONB in one of three ways: **allowlist** (1.5.0, the default): only the listed paths are kept (`{"allow": ["$.id", "$.contact.country"]}`), every other string becomes filler text, every other number NULL, the structure stays; an empty list replaces every value. **All strings** (no options): keys like email or phone get their method, other strings are scrubbed, numbers under other keys stay (partial). **Paths**: only the listed paths are masked (`{"paths": {"$.contact.email": "fake_email"}}`; partial) | allow, or path → method | no |
 | (arrays) | any method applies per element of an array column | – | no |
 | **`key_map`** | **one-to-one mapping within the same format** (see section 6) | format | **yes** |
 | **`key_hash`** | **long keyed hash, unique in practice** (see section 6) | length, email form | **yes** |
@@ -496,6 +508,11 @@ and JSON (`.json`):
 - **rule set, no rows copied**: columns with a rule in tables that are empty in this Build;
 - sensitive-looking columns **not masked**, kept by the DBA, or marked not sensitive, with the
   reason;
+- the **release check** (1.5.0, section 11): "passed", or the problems, who built anyway and the
+  reason; **partially masked** columns (scrub, JSON without an allowlist) are counted and
+  marked apart from fully masked ones;
+- source and target identity (cluster and database) and objects in other schemas that were
+  dropped with the target, with who accepted it and why;
 - the Build context: every table with its class (driving tables with their percentage) and the
   rows copied, and the virtual foreign keys used (with their orphan setting);
 - **time breakdown**: the total and each part (selection, structure, data copy, keys / indexes /
@@ -513,7 +530,11 @@ suggestion, so the Build cannot fail on a duplicate.
 from it instead of the standard layout, and so is the `.pdf` (the `.txt` and `.json` are unchanged). The template is
 plain Markdown/HTML: `{{name}}` is replaced by a section (`{{info}}`, `{{summary}}`,
 `{{masked_columns}}`, `{{time_breakdown}}`, ...) or a single value (`{{schema}}`, `{{date}}`,
-`{{not_masked_count}}`, ...); unknown names stay as they are; placeholders inside HTML comments
+`{{not_masked_count}}`, `{{source_identity}}`, `{{target_identity}}`, `{{external_dropped}}`,
+`{{release_check}}`, `{{partial_count}}`, `{{diagnostic_log}}`, `{{profile_saved}}`,
+`{{source_connection}}`, `{{target_connection}}`, `{{logins}}`, ...), and the section `{{definition_review}}`
+(1.5.0: copied definitions that still mention the source schema or build SQL at run time);
+unknown names stay as they are; placeholders inside HTML comments
 are not replaced. A logo is an image file in `audit/` (PNG, JPEG or GIF), e.g. `![Logo](logo.png)` or
 `<img src="logo.png" width="180">`; it appears in the PDF too. An image that cannot be read
 is left out of the PDF and noted in the log. Colours: a line
@@ -617,3 +638,43 @@ fonts (no extra software needed); characters they lack are replaced (`→` becom
 - Key masking of numeric surrogate keys is deliberately not supported.
 - Many numbered company names: the NL locale has 12 trade words, so with thousands of companies
   many names get a number (43% of 5,000 in a test); a longer list in the locale file helps.
+
+---
+
+## 11. Release check and strict privacy mode (1.5.0)
+
+From the code review of December 2026 (SEC-001, DATA-001, DATA-002). Principle: the DBA is in
+charge; nothing is decided silently.
+
+**One release check** for the window and the command line (`release.go`), before every Build:
+
+- a sensitive-looking column without a rule;
+- a rule that cannot be applied (type, unknown method, missing locale, key group conflict);
+- *Keep* without a reason (Keep with a reason is the DBA's documented decision, not a problem);
+- the masking policy changed since the profile was saved, or a saved profile that does not
+  record its policy (review the changes and save the profile);
+- a warning only: content detection never ran.
+
+**Window:** the Masking tab shows the outcome ("release check: passed" or "⚠ release check: N
+problem(s)"). With problems, the Build confirmation lists them; *Fix first* goes to the Masking
+tab, *Build* only goes ahead with a typed reason. The reason, the OS user and the problems go into
+the Log and the audit report (*Release check*). **Command line:** stops (exit code 2, or 3 for the
+policy), as nobody is there to give a reason; the DBA decides beforehand in the window.
+
+**Strict privacy mode** (`"strict_privacy": true` in the policy, so for the whole organisation)
+adds to the release check:
+
+- content detection must have run, and no column of a copied table may be new or have another
+  type since (the profile keeps the columns and types of the last Detect, `detected_columns`);
+- every column of a copied table needs an explicit decision: a method, *Keep* with a reason, or
+  *Not sensitive* (keys too). *Set method...* with *Only columns without a rule* gives the rest of
+  a filter one decision at once;
+- partial masking (`scrub`, JSON without an allowlist) needs a reason (in the method window);
+- **possibly sensitive**: a content detector hit below its share (e.g. 10 of 100 emails, below
+  30 %) but at least the policy's floor (`possibly_sensitive_floor`, default 3 values and 1 %)
+  marks the column "possibly <category>"; it then needs a decision like any sensitive-looking
+  column. Outside strict mode such columns are not marked.
+
+Detection supports the DBA's classification; it does not prove that a data set is safe. The
+audit report says which mode was used and what the check found.
+

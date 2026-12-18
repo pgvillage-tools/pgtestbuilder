@@ -55,7 +55,10 @@ type MaskColumn struct {
 	KeyGroup string         `json:"key_group,omitempty"` // key group: its leading column (also set on the leader)
 	// Effective are the options as applied, including the defaults (for the audit).
 	Effective map[string]any `json:"effective_options,omitempty"`
-	Rows      int64          `json:"rows"`
+	// Partial: the method only masks part of a value (scrub, JSON without an
+	// allowlist): reported as "partially masked" (release.go).
+	Partial bool  `json:"partial,omitempty"`
+	Rows    int64 `json:"rows"`
 
 	expr func(v string) string // masked SQL for the original expression v
 }
@@ -198,6 +201,10 @@ func NewMasker(cat *Catalog, cols map[string]*ColInfo, prof *Profile, pol *MaskP
 			}
 			mc.Effective = effectiveOptions(r.Method, r.Options, ci.Family, c.Type, unique)
 			mc.Status = MaskMasked
+			if partialMasking(r.Method, r.Options) {
+				mc.Partial = true
+				mc.Note = partialNote(r.Method)
+			}
 			if r.Reason != "" && r.Method != "keep" {
 				mc.Note = strings.TrimPrefix(mc.Note+"; "+r.Reason, "; ") // e.g. the policy's fallback
 			}
@@ -278,6 +285,12 @@ func effectiveOptions(method string, o map[string]any, family, typ string, uniqu
 		}
 		return map[string]any{"to": to}
 	case "json":
+		if allow, ok := jsonAllowList(o); ok {
+			if len(allow) == 0 {
+				return map[string]any{"allowlist": "none (every value replaced)"}
+			}
+			return map[string]any{"allowlist": allow}
+		}
 		if p, _ := o["paths"].(map[string]any); len(p) > 0 {
 			return map[string]any{"paths": p}
 		}
@@ -719,6 +732,17 @@ func (m *Masker) Counts() map[string]int {
 	return out
 }
 
+// PartialCount is the number of partially masked columns (scrub, JSON without an allowlist).
+func (m *Masker) PartialCount() int {
+	n := 0
+	for _, c := range m.Columns {
+		if c.Partial && c.Status == MaskMasked {
+			n++
+		}
+	}
+	return n
+}
+
 // Warnings lists the columns that need the DBA's attention.
 func (m *Masker) Warnings() []string {
 	var out []string
@@ -947,6 +971,12 @@ func (m *Masker) exprFor(method string, o map[string]any, family, typ, loc strin
 			return fmt.Sprintf("CASE WHEN row_number() OVER ptbw = count(*) OVER () THEN first_value(%s) OVER ptbw ELSE lead(%s) OVER ptbw END", v, v)
 		}
 	case "json":
+		if allow, ok := jsonAllowList(o); ok {
+			keep := jsonAllowSQL(allow)
+			return func(v string) string {
+				return cast(fmt.Sprintf("%s((%s)::jsonb, %s, ptbk.k, '')", f("json_allow"), v, keep))
+			}
+		}
 		paths := jsonPaths(o)
 		return func(v string) string {
 			if len(paths) == 0 {
@@ -989,6 +1019,60 @@ func jsonPaths(o map[string]any) []jsonPathRule {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
 	return out
+}
+
+// jsonAllowList gives the allowlist of a json rule (option "allow": the paths
+// that are kept; every other string becomes filler text, every other number
+// NULL). ok is false when the rule has no allowlist (automatic or paths).
+func jsonAllowList(o map[string]any) (paths []string, ok bool) {
+	v, ok := o["allow"]
+	if !ok {
+		return nil, false
+	}
+	switch list := v.(type) {
+	case []any:
+		for _, x := range list {
+			paths = append(paths, normAllowPath(fmt.Sprint(x)))
+		}
+	case []string:
+		for _, x := range list {
+			paths = append(paths, normAllowPath(x))
+		}
+	}
+	sort.Strings(paths)
+	return paths, true
+}
+
+// normAllowPath writes a path as $.a.b ("$" = the whole document).
+func normAllowPath(p string) string {
+	p = strings.TrimSpace(p)
+	p = strings.TrimPrefix(strings.TrimPrefix(p, "$"), ".")
+	if p == "" {
+		return "$"
+	}
+	return "$." + p
+}
+
+// jsonAllowSQL is the allowlist as an SQL array: the keys of a path joined with
+// chr(31), so a key with a dot in it stays one key ("" = the whole document).
+func jsonAllowSQL(paths []string) string {
+	if len(paths) == 0 {
+		return "'{}'::text[]"
+	}
+	var items []string
+	for _, p := range paths {
+		rest := strings.TrimPrefix(strings.TrimPrefix(p, "$"), ".")
+		if rest == "" {
+			items = append(items, "''")
+			continue
+		}
+		var parts []string
+		for _, k := range strings.Split(rest, ".") {
+			parts = append(parts, quoteLiteral(k))
+		}
+		items = append(items, strings.Join(parts, " || chr(31) || "))
+	}
+	return "ARRAY[" + strings.Join(items, ", ") + "]::text[]"
 }
 
 // jsonMethods can be applied to a string inside JSON (by key name or path).
@@ -2384,6 +2468,39 @@ END $$`,
 
 	// one path: a string or number gets the method; an object or array below the
 	// path gets it on all of its strings
+	// Allowlist (1.5.0): only the listed paths (and everything below them) are
+	// kept; every other string becomes filler text, every other number NULL;
+	// objects, arrays, booleans and NULLs keep their place. p is the path so far,
+	// its keys joined with chr(31).
+	`CREATE FUNCTION @.ptb_json_allow(j jsonb, keep text[], k bytea, p text) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE AS
+$$ DECLARE r jsonb; s text := chr(31);
+BEGIN
+  IF j IS NULL THEN
+    RETURN NULL;
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(keep) x WHERE x = '' OR p = x OR left(p, length(x) + 1) = x || s) THEN
+    RETURN j;
+  END IF;
+  CASE jsonb_typeof(j)
+  WHEN 'object' THEN
+    SELECT coalesce(jsonb_object_agg(e.key, @.ptb_json_allow(e.value, keep, k,
+             CASE WHEN p = '' THEN e.key ELSE p || s || e.key END)), '{}'::jsonb)
+      INTO r FROM jsonb_each(j) e;
+    RETURN r;
+  WHEN 'array' THEN
+    SELECT coalesce(jsonb_agg(@.ptb_json_allow(e.value, keep, k, p) ORDER BY e.o), '[]'::jsonb)
+      INTO r FROM jsonb_array_elements(j) WITH ORDINALITY e(value, o);
+    RETURN r;
+  WHEN 'string' THEN
+    RETURN to_jsonb(@.ptb_lorem(j #>> '{}', k));
+  WHEN 'number' THEN
+    RETURN 'null'::jsonb;
+  ELSE
+    RETURN j;
+  END CASE;
+END $$`,
+
 	`CREATE FUNCTION @.ptb_json_path(j jsonb, p text[], method text, k bytea, loc text) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE STRICT AS
 $$ DECLARE x jsonb := j #> p; t text;

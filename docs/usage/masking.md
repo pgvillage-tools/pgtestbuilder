@@ -46,8 +46,25 @@ masking during the Build.
 - **Policy changes**: the profile records the policy its rules were saved with. When the policy
   has changed on loading (an extended `default.json`, a new version), a window lists what that
   changes for this schema and offers *Update N rules* in the same way.
-- Warning only: sensitive-looking columns without a usable rule are counted in the tab, in the
-  Build confirmation and listed in the Log; the Build is not blocked.
+- **Release check** (1.5.0): before every Build the same check as on the command line:
+  sensitive-looking columns without a working rule, *Keep* without a reason, and a masking policy
+  changed since the profile was saved. The tab's summary shows "release check: passed" or
+  "⚠ release check: N problem(s)". With problems the Build confirmation lists them: *Fix first*
+  (back to this tab), or *Build* with a typed reason, which goes into the Log and the audit report
+  (*Release check*). Detect never run is a warning. Details: [Masking design §11](../design/masking-design.md#11-release-check-and-strict-privacy-mode-150).
+- **Keep needs a reason** (1.5.0): in the method window and in *Set method...*; it is shown in the
+  tab and the audit report. *Set method...* also has *Only columns without a rule*, to give the rest
+  of a filter one decision (e.g. *Not sensitive*) without touching existing rules.
+- **Strict privacy mode** (1.5.0, `"strict_privacy": true` in the policy): Detect must have run
+  and be up to date, every column of a copied table needs a decision (keys too), partial masking
+  needs a reason, and low-share detector hits mark a column "possibly sensitive".
+- **Full replacement by default** (1.5.0): free text gets `lorem` (filler text) and JSON with
+  personal data an empty *allowlist* (every value replaced, structure kept). `scrub` and JSON
+  "all strings" or "paths" stay available but are **partially masked**: the tab and the audit
+  report say so. In the method window of a JSON column: *Allowlist* (one path per line that may
+  stay), *All strings*, or *Paths* (path = method). These are the defaults of a new policy; an
+  existing `policies/default.json` keeps its own methods for `free_text` and `json_pii` until you
+  change them there.
 - **Applied in the Build** (M2): fake first / last / full name, email, phone, street, house
   number, postcode, city, address (NL dictionaries, or neutral `name_3f9a2c` values), valid NL
   IBAN (mod-97) and BSN (11-check), IP addresses in documentation ranges, partial

@@ -23,7 +23,7 @@ func (u *appUI) shownMaskColumns() []*ColInfo {
 	}
 	var out []*ColInfo
 	for _, ci := range u.mask.view {
-		if !u.tableIgnored(ci.Table) {
+		if !u.tableGetsNoRows(ci.Table) {
 			out = append(out, ci)
 		}
 	}
@@ -200,6 +200,7 @@ type maskSetMethod struct {
 	skipped     []string // "table.column: why"
 	overwritten int      // columns that had another rule
 	same        int      // columns that have this rule already
+	kept        int      // columns with a rule, left alone (only columns without a rule)
 }
 
 // methodMisfit: why a method does not fit a column ("" = it fits).
@@ -245,18 +246,31 @@ func bulkMethods(cols []*ColInfo) (methods []*MethodInfo, fits map[string]int) {
 // options when it is the method of the column's category); the others are
 // skipped with the reason.
 func planSetMethod(pol *MaskPolicy, cols []*ColInfo, rules map[string]ColumnRule, method string, counter bool) maskSetMethod {
+	return planSetMethodWith(pol, cols, rules, method, counter, "", false)
+}
+
+// planSetMethodWith also gives the rules the DBA's reason (required for Keep) and,
+// with onlyNew, leaves columns that have a rule already alone (e.g. Not sensitive
+// for every column still without a decision, in strict privacy mode).
+func planSetMethodWith(pol *MaskPolicy, cols []*ColInfo, rules map[string]ColumnRule, method string, counter bool,
+	reason string, onlyNew bool) maskSetMethod {
 	r := maskSetMethod{set: map[string]ColumnRule{}}
+	reason = strings.TrimSpace(reason)
 	m := methodByName(method)
 	if m == nil {
 		return r
 	}
 	for _, ci := range cols {
 		id := ci.ID()
+		if _, has := rules[id]; has && onlyNew {
+			r.kept++
+			continue
+		}
 		if why := methodMisfit(m, ci); why != "" {
 			r.skipped = append(r.skipped, id+": "+why)
 			continue
 		}
-		rule := ColumnRule{Method: method}
+		rule := ColumnRule{Method: method, Reason: reason}
 		if pol != nil {
 			if cr, ok := pol.Categories[ci.Category]; ok && cr.Method == method {
 				rule.Options = cr.Options
@@ -307,26 +321,37 @@ func (u *appUI) onSetMethodShown() {
 			counter.Disable()
 		}
 	}
+	onlyNew := widget.NewCheck("Only columns without a rule (leave existing rules as they are)", nil)
+	reason := widget.NewEntry()
+	reason.SetPlaceHolder("why this method (goes into the audit report)")
 	scroll := container.NewVScroll(radio)
-	scroll.SetMinSize(fyne.NewSize(460, 380))
+	scroll.SetMinSize(fyne.NewSize(460, 340))
 	head := widget.NewLabel(fmt.Sprintf("One method for the %d shown columns (filter: %q). Columns it does not fit are skipped. "+
 		"The key methods (one-to-one map, long hash) are set per column: they change a whole key group.",
 		len(cols), u.mask.filter.Text))
 	head.Wrapping = fyne.TextWrapWord
-	d := dialog.NewCustomConfirm("Set method for shown columns", "Next...", "Cancel",
-		container.NewBorder(head, counter, nil, nil, scroll), func(ok bool) {
-			if !ok || radio.Selected == "" {
-				return
+	d := formDialog(u.w, "Set method for shown columns", "Next...",
+		container.NewBorder(head, container.NewVBox(counter, onlyNew, widget.NewLabel("Reason (required for Keep):"), reason), nil, nil, scroll),
+		func(say func(string)) bool {
+			if radio.Selected == "" {
+				say("Choose a method.")
+				return false
 			}
-			u.confirmSetMethod(cols, byLabel[radio.Selected], counter.Checked)
-		}, u.w)
-	d.Resize(fyne.NewSize(620, 560))
+			if byLabel[radio.Selected] == "keep" && strings.TrimSpace(reason.Text) == "" {
+				say("Keep copies the columns unmasked: type the reason (it goes into the audit report).")
+				u.w.Canvas().Focus(reason)
+				return false
+			}
+			u.confirmSetMethod(cols, byLabel[radio.Selected], counter.Checked, reason.Text, onlyNew.Checked)
+			return true
+		})
+	d.Resize(fyne.NewSize(620, 620))
 	d.Show()
 }
 
-func (u *appUI) confirmSetMethod(cols []*ColInfo, method string, counter bool) {
+func (u *appUI) confirmSetMethod(cols []*ColInfo, method string, counter bool, reason string, onlyNew bool) {
 	m := methodByName(method)
-	plan := planSetMethod(u.policy, cols, u.prof.ColumnRules, method, counter)
+	plan := planSetMethodWith(u.policy, cols, u.prof.ColumnRules, method, counter, reason, onlyNew)
 	label := m.Label
 	if counter {
 		label += " + counter"
@@ -345,6 +370,9 @@ func (u *appUI) confirmSetMethod(cols []*ColInfo, method string, counter bool) {
 	}
 	if plan.same > 0 {
 		text += fmt.Sprintf(", %d have it already", plan.same)
+	}
+	if plan.kept > 0 {
+		text += fmt.Sprintf(", %d with a rule left alone", plan.kept)
 	}
 	text += ".\n\nChange: " + nameList(plan.changed, 8) + "."
 	if len(plan.skipped) > 0 {

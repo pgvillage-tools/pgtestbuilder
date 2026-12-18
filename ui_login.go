@@ -12,14 +12,15 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-var sslModes = []string{"disable", "prefer", "require", "verify-full"}
-
 // connForm holds the entry fields of one login popup. The fields live as long
 // as the app, so a reopened popup shows what was typed before.
 type connForm struct {
 	prefix                             string // preference key prefix: "src." or "tgt."
 	host, port, db, user, pass, schema *widget.Entry
 	ssl                                *widget.Select
+	rootCert, cert, key                *widget.Entry     // 1.5.0: certificate files (paths)
+	sslAuto                            bool              // the SSL mode follows the host (no mode chosen or saved yet)
+	sslSetting                         bool              // the program sets the mode (not the user)
 	schemaItem                         fyne.CanvasObject // the schema field, with a Choose... button for the source
 	autoSchema                         string            // target: the default we filled in (follows host/database until the user types)
 	watching                           bool              // target: host/port/database changes are watched
@@ -33,8 +34,29 @@ func newConnForm(p fyne.Preferences, prefix string) *connForm {
 	f.user = entry(p.StringWithFallback(prefix+"user", "postgres"))
 	f.pass = widget.NewPasswordEntry()
 	f.schema = entry(p.StringWithFallback(prefix+"schema", ""))
-	f.ssl = widget.NewSelect(sslModes, nil)
-	f.ssl.SetSelected(p.StringWithFallback(prefix+"sslmode", "prefer"))
+	f.ssl = widget.NewSelect(sslModes, func(string) {
+		if !f.sslSetting {
+			f.sslAuto = false // the user's choice stays
+		}
+	})
+	f.rootCert = entry(p.String(prefix + "sslrootcert"))
+	f.rootCert.SetPlaceHolder("empty: the computer's trust store")
+	f.cert = entry(p.String(prefix + "sslcert"))
+	f.cert.SetPlaceHolder("only when the server asks for a client certificate")
+	f.key = entry(p.String(prefix + "sslkey"))
+	f.key.SetPlaceHolder("key of the client certificate")
+	// SEC-005: a new login starts at verify-full for a network host, prefer for localhost
+	if saved := p.String(prefix + "sslmode"); saved != "" {
+		f.setSSL(saved)
+	} else {
+		f.sslAuto = true
+		f.setSSL(defaultSSLMode(f.host.Text))
+	}
+	f.host.OnChanged = func(h string) {
+		if f.sslAuto {
+			f.setSSL(defaultSSLMode(h))
+		}
+	}
 	return f
 }
 
@@ -50,6 +72,9 @@ func (f *connForm) items(schemaLabel string) []*widget.FormItem {
 		widget.NewFormItem("User", f.user),
 		widget.NewFormItem("Password", f.pass),
 		widget.NewFormItem("SSL mode", f.ssl),
+		widget.NewFormItem("CA certificate", f.rootCert),
+		widget.NewFormItem("Client certificate", f.cert),
+		widget.NewFormItem("Client key", f.key),
 		widget.NewFormItem(schemaLabel, schema),
 	}
 }
@@ -63,6 +88,10 @@ func (f *connForm) get() ConnSettings {
 		Password: f.pass.Text,
 		SSLMode:  f.ssl.Selected,
 		Schema:   strings.TrimSpace(f.schema.Text),
+
+		SSLRootCert: strings.TrimSpace(f.rootCert.Text),
+		SSLCert:     strings.TrimSpace(f.cert.Text),
+		SSLKey:      strings.TrimSpace(f.key.Text),
 	}
 }
 
@@ -76,8 +105,12 @@ func (f *connForm) set(c ConnSettings) {
 		f.pass.SetText(c.Password)
 	}
 	if c.SSLMode != "" {
-		f.ssl.SetSelected(c.SSLMode)
+		f.sslAuto = false // a saved profile keeps its mode (no migration)
+		f.setSSL(c.SSLMode)
 	}
+	f.rootCert.SetText(c.SSLRootCert)
+	f.cert.SetText(c.SSLCert)
+	f.key.SetText(c.SSLKey)
 	f.schema.SetText(c.Schema)
 }
 
@@ -88,7 +121,17 @@ func (f *connForm) save(p fyne.Preferences, c ConnSettings) {
 	p.SetString(f.prefix+"database", c.Database)
 	p.SetString(f.prefix+"user", c.User)
 	p.SetString(f.prefix+"sslmode", c.SSLMode)
+	p.SetString(f.prefix+"sslrootcert", c.SSLRootCert)
+	p.SetString(f.prefix+"sslcert", c.SSLCert)
+	p.SetString(f.prefix+"sslkey", c.SSLKey)
 	p.SetString(f.prefix+"schema", c.Schema)
+}
+
+// setSSL sets the mode without counting it as the user's choice.
+func (f *connForm) setSSL(mode string) {
+	f.sslSetting = true
+	f.ssl.SetSelected(mode)
+	f.sslSetting = false
 }
 
 func entry(text string) *widget.Entry {
@@ -288,7 +331,7 @@ func (u *appUI) connectSource(c ConnSettings, retry func()) {
 			done()
 			u.status.SetText("Ready")
 			if err == nil && checks.HasError() {
-				err = fmt.Errorf("%s", checks.String())
+				err = fmt.Errorf("%s", checks.ProblemsFirst().String())
 			}
 			if err != nil {
 				u.log("Source connection failed: " + err.Error())
@@ -297,14 +340,14 @@ func (u *appUI) connectSource(c ConnSettings, retry func()) {
 				e.Show()
 				return
 			}
-			u.srcForm.save(u.a.Preferences(), c)
 			for _, ch := range checks {
 				u.log("Source check: " + ch.Msg)
 			}
-			u.setSource(c, info, cat)
-			if checks.HasWarning() {
-				dialog.ShowInformation("Source checks", checks.String(), u.w)
-			}
+			u.askSuperuser("source", c, info, retry, func() {
+				u.srcForm.save(u.a.Preferences(), c)
+				u.setSource(c, info, cat)
+				u.showChecks("Source checks", checks, nil)
+			})
 		})
 	}()
 }
@@ -335,7 +378,14 @@ func (u *appUI) showTargetLogin() {
 				auto()
 			}
 		}
-		f.host.OnChanged, f.port.OnChanged, f.db.OnChanged = follow, follow, follow
+		sslFollow := f.host.OnChanged // the SSL mode follows the host too
+		f.port.OnChanged, f.db.OnChanged = follow, follow
+		f.host.OnChanged = func(h string) {
+			follow(h)
+			if sslFollow != nil {
+				sslFollow(h)
+			}
+		}
 	}
 	// Prefill: the current target, else the profile's target, else the last
 	// server used with the default names.
@@ -372,17 +422,22 @@ func (u *appUI) connectTarget(c ConnSettings, retry func()) {
 	u.log(fmt.Sprintf("Checking target %s, %s %s ...", c, schemaWord(c.Schema), c.Schema))
 	done := u.busy("Checking target...", fmt.Sprintf("%s → %s", c, c.Schema))
 	src, srcInfo := u.src, u.srcInfo
+	regDir := u.registryDir()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, st, checks, err := func() (ServerInfo, TargetState, Checks, error) {
+		info, st, checks, err := func() (ServerInfo, TargetState, Checks, error) {
+			reg, err := loadTargetRegistry(regDir)
+			if err != nil {
+				return ServerInfo{}, TargetState{}, nil, fmt.Errorf("registered test targets: %w", err)
+			}
 			conn, err := connect(ctx, c)
 			if err != nil {
 				return ServerInfo{}, TargetState{}, nil, err
 			}
 			defer conn.Close(context.Background())
-			return checkTarget(ctx, conn, c, src, srcInfo)
+			return checkTarget(ctx, conn, c, src, srcInfo, reg)
 		}()
 
 		fyne.Do(func() {
@@ -390,9 +445,13 @@ func (u *appUI) connectTarget(c ConnSettings, retry func()) {
 			if err == nil && st.NameClash {
 				// The same database as the source: offer names that differ.
 				fixed := joinSchemas(fixNameClash(src.SchemaList(), c.SchemaList()))
-				u.log("Target check: the target is the source database; schema names must differ from the source")
+				why := "The target is the source database"
+				if st.MaybeSame {
+					why = "Source and target cannot be told apart (the cluster cannot be identified)"
+				}
+				u.log("Target check: " + strings.ToLower(why[:1]) + why[1:] + "; schema names must differ from the source")
 				dialog.ShowConfirm("Same database as the source",
-					fmt.Sprintf("The target is the source database, so the target schema names must differ\nfrom the source schemas (%s).\n\nUse %s ?", src.Schema, fixed),
+					fmt.Sprintf("%s, so the target schema names must differ\nfrom the source schemas (%s).\n\nUse %s ?", why, src.Schema, fixed),
 					func(ok bool) {
 						if !ok {
 							retry()
@@ -406,7 +465,7 @@ func (u *appUI) connectTarget(c ConnSettings, retry func()) {
 				return
 			}
 			if err == nil && checks.HasError() {
-				err = fmt.Errorf("%s", checks.String())
+				err = fmt.Errorf("%s", checks.ProblemsFirst().String())
 			}
 			if err != nil {
 				u.log("Target check failed: " + err.Error())
@@ -418,14 +477,16 @@ func (u *appUI) connectTarget(c ConnSettings, retry func()) {
 			for _, ch := range checks {
 				u.log("Target check: " + ch.Msg)
 			}
-			u.tgtForm.save(u.a.Preferences(), c)
-			u.setTarget(c, st)
-			d := dialog.NewInformation("Target checks", checks.String(), u.w)
-			if u.buildAfterTarget {
-				u.buildAfterTarget = false
-				d.SetOnClosed(u.onBuild)
-			}
-			d.Show()
+			u.askSuperuser("target", c, info, retry, func() {
+				u.tgtForm.save(u.a.Preferences(), c)
+				u.setTarget(c, info, st)
+				var after func()
+				if u.buildAfterTarget {
+					u.buildAfterTarget = false
+					after = u.onBuild
+				}
+				u.showChecks("Target checks", checks, after)
+			})
 		})
 	}()
 }

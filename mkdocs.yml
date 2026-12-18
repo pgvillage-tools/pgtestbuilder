@@ -1,10 +1,9 @@
 site_name: pgTestBuilder
-# Check these two URLs against the GitHub organisation and repository name of pgTestBuilder
-site_url: https://pgvillage.github.io/pgvillage/
+site_url: https://pgvillage.github.io/pgTestBuilder
 site_author: Nibble-IT
 site_description: Copies a referentially sane, masked subset of a PostgreSQL schema into a new schema for test databases
 repo_name: pgTestBuilder
-repo_url: https://github.com/pgvillage-tools/pgtestbuilder
+repo_url: https://github.com/pgvillage/pgTestBuilder
 edit_uri: edit/main/docs
 
 theme:

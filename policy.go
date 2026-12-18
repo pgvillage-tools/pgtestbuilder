@@ -48,6 +48,15 @@ type MaskPolicy struct {
 	NameDetectors    []NameDetector          `json:"name_detectors"`
 	ContentDetectors []ContentDetector       `json:"content_detectors"`
 	Dictionaries     map[string][]string     `json:"dictionaries"`
+	// StrictPrivacy (1.5.0): the strict privacy mode of the release check (see
+	// release.go): Detect required, no changes since, an explicit decision for every
+	// copied column, a reason for partial masking, and "possibly sensitive" columns.
+	StrictPrivacy bool `json:"strict_privacy,omitempty"`
+	// PossiblyFloor: in strict mode, detector hits below a detector's share but at
+	// least this many values and this share make a column "possibly sensitive".
+	PossiblyFloor *PossiblyFloor `json:"possibly_sensitive_floor,omitempty"`
+	// SampleTextChars: how much of a text value Detect reads (0 = 4,000).
+	SampleTextChars int `json:"sample_text_chars,omitempty"`
 
 	Path     string   `json:"-"` // where it was loaded from
 	Extended []string `json:"-"` // detectors of a later version added in memory (see LoadPolicy)
@@ -55,6 +64,39 @@ type MaskPolicy struct {
 	// Locales: the locale files next to the policy folder (locales/), read
 	// together with the policy; nil = the built-in NL, DE and UK.
 	Locales *LocaleSet `json:"-"`
+}
+
+// PossiblyFloor is the floor for "possibly sensitive" (strict privacy mode).
+type PossiblyFloor struct {
+	MinValues int     `json:"min_values"`
+	MinShare  float64 `json:"min_share"`
+}
+
+// possiblyFloor gives the floor of the policy, or the default (3 values and 1%).
+func (p *MaskPolicy) possiblyFloor() PossiblyFloor {
+	if p != nil && p.PossiblyFloor != nil {
+		return *p.PossiblyFloor
+	}
+	return PossiblyFloor{MinValues: 3, MinShare: 0.01}
+}
+
+// textChars: how much of a text value Detect reads.
+func (p *MaskPolicy) textChars() int {
+	if p != nil && p.SampleTextChars > 0 {
+		return p.SampleTextChars
+	}
+	return sampleTextChars
+}
+
+// sensitiveTextDetector (1.5.0): free text about health, personnel and money, by
+// name; with the default free_text method (lorem) it is replaced completely.
+var sensitiveTextDetector = NameDetector{
+	Pattern: `(^|_)(diagnose|diagnoses|diagnosis|behandeling|behandelingen|medisch|medische|verzuim|ziekte|ziekmelding|` +
+		`beoordeling|beoordelingen|functioneringsgesprek|beoordelingsgesprek|schuld|schulden|beslag|loonbeslag|` +
+		`treatment|medical|sick_?leave|sickness|illness|appraisal|performance_?review|debt|debts|garnishment|` +
+		`befund|behandlung|medizinisch|krankheit|krankmeldung|beurteilung|pf[aä]ndung)($|_)`,
+	Types:    "text",
+	Category: "free_text",
 }
 
 // usernameDetector (1.4.3): logins, by exact column names only, so login_ip,
@@ -167,8 +209,8 @@ func DefaultPolicy() *MaskPolicy {
 			"gender":        {Method: "shuffle"},
 			"secret":        {Method: "hash"},
 			"license_plate": {Method: "partial", Options: map[string]any{"keep_last": 0}},
-			"free_text":     {Method: "scrub"},
-			"json_pii":      {Method: "json"},
+			"free_text":     {Method: "lorem"},                                           // 1.5.0: full replacement (was scrub)
+			"json_pii":      {Method: "json", Options: map[string]any{"allow": []any{}}}, // 1.5.0: allowlist, empty = all replaced
 			"id_document":   {Method: "key_map"},
 			"national_id":   {Method: "fake_national_id"},
 			"address":       {Method: "fake_address"},
@@ -220,6 +262,7 @@ func DefaultPolicy() *MaskPolicy {
 			{Pattern: w(intlPlate), Category: "license_plate"},
 			{Pattern: w(`notes?|comments?|remarks?|opmerkingen?|opmerking|toelichting|memo|body|message|bericht|description|omschrijving`), Types: "text", Category: "free_text"},
 			{Pattern: w(freeTextExtra), Types: "text", Category: "free_text"},
+			sensitiveTextDetector,
 			{Pattern: idDocuments, Types: "text", Category: "id_document"},
 			{Pattern: w(intlFreeText), Types: "text", Category: "free_text"},
 			{Pattern: intlIDDocuments, Types: "text", Category: "id_document"},
@@ -346,6 +389,16 @@ func LoadPolicy(dir, name string) (*MaskPolicy, error) {
 	if !hasUser {
 		p.NameDetectors = append([]NameDetector{usernameDetector}, p.NameDetectors...)
 		p.Extended = append(p.Extended, "name detector for logins (category username, method fake_username; new in 1.4.3)")
+	}
+	hasText := false
+	for _, d := range p.NameDetectors {
+		if d.Pattern == sensitiveTextDetector.Pattern {
+			hasText = true
+		}
+	}
+	if !hasText {
+		p.NameDetectors = append(p.NameDetectors, sensitiveTextDetector)
+		p.Extended = append(p.Extended, "name detector for medical, personnel and financial free text (category free_text; new in 1.5.0)")
 	}
 	p.Path = path
 	if err := p.compile(); err != nil {

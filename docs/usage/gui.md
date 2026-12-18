@@ -9,6 +9,26 @@ What the window does, tab by tab. Masking has its own page: [Masking](masking.md
 
 - **Source login** popup at startup (with schema), checks: PostgreSQL 15+, schema exists,
   USAGE and SELECT rights, TEMP right (needed later for selecting rows).
+- **Checks window** (1.5.0): warnings and errors first; the passed checks are folded into one line
+  (*Show all* unfolds them). When every check passed there is no window: the status line says
+  so. The Log always has every check in full.
+- **SSL** (1.5.0, both logins): a new login to a network host starts at SSL mode *verify-full*
+  (encrypted, and the server's certificate and name checked); `localhost`, `127.0.0.1` and `::1`
+  start at *prefer*. The mode follows the host until you choose one yourself; a saved profile
+  keeps its own mode. *CA certificate* (`sslrootcert`, empty = the computer's trust store),
+  *Client certificate* and *Client key* are paths, saved in the profile (no secrets). Any mode
+  that does not verify a network server (*disable*, *prefer*, *require*, *verify-ca*) is allowed,
+  but gives a ⚠ line in the checks and the Log, and the audit report shows per connection the
+  SSL mode, whether it was encrypted (TLS version) and whether the server was verified.
+- **Superuser** (1.5.0, both logins): a login that is a superuser can read and change
+  everything on the server, so a mistake has no limit. After the checks a window warns, with
+  *Continue as superuser* (your decision: recorded in the Log and in the audit report, row
+  *Logins*), *Show example script* and *Cancel*. The script, filled in with your database and
+  schema names, creates one login (`pgtestbuilder`) with only the rights pgTestBuilder needs:
+  read the source schemas (CONNECT, TEMP, USAGE, SELECT), create the target schemas (CREATE) and
+  own them; optionally `pg_control_system()` to identify the server. The same role name on a
+  separate target server, because the copied objects get the source login as owner. It holds
+  no password (`\password`); review it and run it as a superuser with psql.
 - **Target login** ("Target..." button). The default schema name follows the database typed in
   the form: in the **source database** it must differ from the source (`ni_{source schema}`, also
   for every schema of a set); in **another database** the source names are
@@ -18,6 +38,20 @@ What the window does, tab by tab. Masking has its own page: [Masking](masking.md
   source schema, pgTestBuilder offers names with `ni_` instead of only refusing. Checks:
   PostgreSQL 15+ and at least the source's major version, not the source schema itself, name ≤ 63 characters, schema exists / may be
   created / may be dropped, role of the source login exists and may become owner.
+  - **Identity** (1.5.0): source and target are identified by the cluster's `system_identifier`
+    and the database OID (the same after a restart or a failover to a standby), shown in the
+    checks and the audit report. When the login may not run `pg_control_system()` the cluster
+    cannot be identified: source and target then count as possibly the same database, so the
+    target schema names must differ from the source's.
+  - **Environment label** (1.5.0): a DBA can label a database, e.g.
+    `ALTER DATABASE nibble SET pgtestbuilder.environment = 'production'`; the label shows in the
+    checks, and a database labelled `production` is refused as target.
+  - **Registered test targets** (1.5.0, optional): when `targets.json` exists in the data folder
+    (see [Profiles and the data folder](profiles.md#registered-test-targets)), only the targets it
+    lists are accepted.
+  - **Objects in other schemas** (1.5.0): when the target schema exists, the check lists the
+    objects in other schemas that depend on it (views, foreign keys, column defaults, functions,
+    triggers, policies, partitions) and would be dropped by `DROP SCHEMA ... CASCADE`.
 - **Several schemas as one source** (an application split over schemas, e.g. `nibent_core`,
   `nibent_hr`, `nibent_fleet`): in the source login, type the schemas separated by commas or
   click **Choose...** to tick them in a list. The list shows the table count of every schema and
@@ -74,6 +108,19 @@ What the window does, tab by tab. Masking has its own page: [Masking](masking.md
     needed. Parents are never followed down.
   - A foreign key that is not followed selects no children, but its parents are still copied
     (it is created in the target). NOT ENFORCED + not followed is skipped completely.
+- **Release check in the Build confirmation** (1.5.0): masking problems are listed there, with
+  *Fix first* or *Build* with a typed reason; see [Masking](masking.md).
+- **Build safety** (1.5.0): the Build confirmation says whether objects in other schemas depend on
+  the target. When they do, it lists them, and *Build* only drops them too with a typed reason;
+  the reason, the OS user and the objects go into the Log and the audit report (*Objects in other
+  schemas dropped*). Inside the Build transaction, before anything is dropped, everything is
+  checked again on the Build's own connections: the same source and target cluster and database
+  as checked, the target not a source schema and not labelled production, registered when
+  `targets.json` exists, and no objects in other schemas beyond the ones accepted (new ones stop
+  the Build; *Build* again lists them all). Every target schema gets its own lock, taken before
+  the source is read, so a second Build into any of the same schemas (also with an overlapping
+  set, GUI or command line) stops at once; a target schema that another session keeps busy stops the Build after 30 seconds instead
+  of waiting. In every case nothing is changed.
 - **Build with data** (stage 5): runs the selection on the source (read-only snapshot), rebuilds
   the target schema and copies the selected rows, all in **one target transaction**:
   tables → data → keys, indexes, foreign keys (checked against the copied rows), views, triggers,
@@ -120,7 +167,19 @@ What the window does, tab by tab. Masking has its own page: [Masking](masking.md
   step, Detect per table, the Log lines and actions such as class changes. At the end of every
   Calculate, Build and Detect: "Where the time went" (phases with their share, the 20 slowest
   steps, the time per kind of step). *Open detailed log* in the Log tab opens the file (or the `logs` folder).
-  Never in it: data values, sampled values, passwords, the Build key, query parameter values.
+  Never in it (1.5.0, exactly): sampled values, passwords, the Build key, query parameter values
+  (only counted); of a database error the Detail and Where fields (they can hold values, e.g.
+  "Key (email)=(...)"), and in a data-exception message (SQLSTATE class 22) the quoted value
+  ("…"); of functions, views, triggers, rules and policies copied from the source only the first
+  line ("body 1.4 KB not logged"). The same filter applies to the Log, the run log and the audit
+  report.
+- **Diagnostic logging** (1.5.0): the tick box *Diagnostic: include error details and full SQL*
+  in the Log tab, off at every start, asks to confirm and then writes a separate file
+  `..._DIAGNOSTIC.log` with everything, also what the filter above leaves out: it **can contain
+  data values**. Only you can read it (0600, also in the shared folder); its first line says
+  "do not share". The Log says *Diagnostic logging on (by user)*, the audit report of a Build
+  made with it says *Diagnostic logging was on: file*. At closing the same question as for the
+  detailed log (default: delete). The log analyser's saved report is filtered as a normal log.
   Lines are tab-separated (time, run, kind, object, duration, rows, text). The file is deleted
   when pgTestBuilder closes, unless you choose *Keep the log file* in the question at closing;
   after a crash it stays.

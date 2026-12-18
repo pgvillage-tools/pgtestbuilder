@@ -23,16 +23,15 @@ var runBackend = cliBackend{
 		cat, err := ReadCatalogs(ctx, conn, src.SchemaList(), func(string) {})
 		return info, checks, cat, err
 	},
-	target: func(ctx context.Context, tgt, src ConnSettings, srcInfo ServerInfo) (Checks, error) {
+	target: func(ctx context.Context, tgt, src ConnSettings, srcInfo ServerInfo, reg *TargetRegistry) (ServerInfo, TargetState, Checks, error) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		conn, err := connect(ctx, tgt)
 		if err != nil {
-			return nil, err
+			return ServerInfo{}, TargetState{}, nil, err
 		}
 		defer conn.Close(context.Background())
-		_, _, checks, err := checkTarget(ctx, conn, tgt, src, srcInfo)
-		return checks, err
+		return checkTarget(ctx, conn, tgt, src, srcInfo, reg)
 	},
 	srcIndexes: func(ctx context.Context, src ConnSettings, cat *Catalog, x *Selector) (*SourceIndexReport, error) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -45,12 +44,12 @@ var runBackend = cliBackend{
 		return FindSourceIndexes(ctx, conn, cat, x, nil) // shares estimated from the classes
 	},
 	build: func(ctx context.Context, src, tgt ConnSettings, version int, owner string, ignored, structOnly []string,
-		x *Selector, tr Transformer) (*StructurePlan, *BuildReport, *SelectionResult, error) {
+		x *Selector, tr Transformer, guard *BuildGuard) (*StructurePlan, *BuildReport, *SelectionResult, error) {
 		plan, err := ReadStructurePlan(ctx, src, version, tgt.Schema, owner, ignored, structOnly)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		rep, res, err := BuildWithData(ctx, src, tgt, plan, x, tr, func(string) {})
+		rep, res, err := BuildWithData(ctx, src, tgt, plan, x, tr, guard, func(string) {})
 		return plan, rep, res, err
 	},
 }

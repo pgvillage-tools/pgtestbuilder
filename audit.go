@@ -17,9 +17,19 @@ import (
 type MaskAudit struct {
 	Time              time.Time      `json:"time"`
 	Source            string         `json:"source"`
-	SourceServer      string         `json:"source_server"`          // product as version() reports it
-	SourceIndexes     string         `json:"source_indexes"`         // temporary source indexes of this run ("none" or the list)
-	NotValidFKs       string         `json:"not_valid_foreign_keys"` // foreign keys to Structure only tables ("none" or the list)
+	SourceServer      string         `json:"source_server"`               // product as version() reports it
+	SourceIndexes     string         `json:"source_indexes"`              // temporary source indexes of this run ("none" or the list)
+	NotValidFKs       string         `json:"not_valid_foreign_keys"`      // foreign keys to Structure only tables ("none" or the list)
+	SourceIdentity    string         `json:"source_identity"`             // cluster and database of the source
+	TargetIdentity    string         `json:"target_identity"`             // cluster and database of the target
+	ExternalDropped   string         `json:"external_dropped"`            // objects in other schemas dropped with the target ("none" or who, why and which)
+	ReleaseCheck      string         `json:"release_check"`               // "passed", or the problems and who built anyway, and why
+	DiagnosticLog     string         `json:"diagnostic_log,omitempty"`    // 1.5.0: the diagnostic log file, when diagnostic logging was on
+	ProfileSaved      string         `json:"profile_saved,omitempty"`     // 1.5.0: who saved the profile last, and when
+	SourceConnection  string         `json:"source_connection,omitempty"` // 1.5.0: sslmode, encryption, server identity verified
+	DefinitionReview  []string       `json:"definition_review,omitempty"` // 1.5.0 (BUG-003): copied definitions to review
+	Logins            string         `json:"logins,omitempty"`            // 1.5.0: the logins, and whether a superuser was used
+	TargetConnection  string         `json:"target_connection,omitempty"`
 	SourceSchema      string         `json:"source_schema"`
 	Target            string         `json:"target"`
 	TargetSchema      string         `json:"target_schema"`
@@ -91,16 +101,24 @@ type AuditKeyGroup struct {
 
 // AuditContext is what the report needs to know about the Build besides masking.
 type AuditContext struct {
-	Tables        []string                // all tables, in order
-	Choices       map[string]*TableChoice // class per table
-	VirtualFKs    []VirtualFK
-	DetectedAt    *time.Time
-	PolicyStatus  string        // see appUI.policyStatus
-	SourceServer  string        // ServerInfo.Product of the source
-	SourceIndexes string        // SourceIndexAudit of the indexes created for this run
-	NotValidFKs   string        // NotValidAudit of the Build
-	Total         time.Duration // whole Build (0 = unknown)
-	Report        *BuildReport  // phases, steps and copies of the Build (nil = no timing)
+	Tables                         []string                // all tables, in order
+	Choices                        map[string]*TableChoice // class per table
+	VirtualFKs                     []VirtualFK
+	DetectedAt                     *time.Time
+	PolicyStatus                   string        // see appUI.policyStatus
+	SourceServer                   string        // ServerInfo.Product of the source
+	SourceIndexes                  string        // SourceIndexAudit of the indexes created for this run
+	NotValidFKs                    string        // NotValidAudit of the Build
+	SourceIdentity, TargetIdentity string        // ServerInfo.IdentityText of source and target
+	ExternalDropped                string        // BuildGuard.DropAudit
+	ReleaseCheck                   string        // ReleaseCheck.Audit
+	DiagnosticLog                  string        // the diagnostic log file ("" = off)
+	ProfileSaved                   string        // Profile.SavedText
+	SourceConnection               string        // ConnSecurity.Text of the source
+	TargetConnection               string        // ConnSecurity.Text of the target
+	Logins                         string        // loginsAudit
+	Total                          time.Duration // whole Build (0 = unknown)
+	Report                         *BuildReport  // phases, steps and copies of the Build (nil = no timing)
 }
 
 // localeSummary: every locale with where it came from (file with its
@@ -128,6 +146,9 @@ func NewMaskAudit(m *Masker, src, tgt ConnSettings, seed uint64, pol *MaskPolicy
 		BuildKey: "random, for this Build only; not stored", OSUser: osUser(),
 		DetectedAt: ctx.DetectedAt, PolicyStatus: ctx.PolicyStatus, SourceServer: ctx.SourceServer,
 		SourceIndexes: ctx.SourceIndexes, NotValidFKs: ctx.NotValidFKs,
+		SourceIdentity: ctx.SourceIdentity, TargetIdentity: ctx.TargetIdentity, ExternalDropped: ctx.ExternalDropped,
+		ReleaseCheck: ctx.ReleaseCheck, DiagnosticLog: ctx.DiagnosticLog, ProfileSaved: ctx.ProfileSaved,
+		SourceConnection: ctx.SourceConnection, TargetConnection: ctx.TargetConnection, Logins: ctx.Logins,
 		Counts: m.Counts(), Columns: m.Columns,
 		VirtualFKs: append([]VirtualFK{}, ctx.VirtualFKs...),
 	}
@@ -195,6 +216,9 @@ func NewMaskAudit(m *Masker, src, tgt ConnSettings, seed uint64, pol *MaskPolicy
 		a.KeyGroups = append(a.KeyGroups, *g)
 	}
 	sort.Slice(a.KeyGroups, func(i, j int) bool { return a.KeyGroups[i].Leader < a.KeyGroups[j].Leader })
+	if ctx.Report != nil {
+		a.DefinitionReview = append([]string(nil), ctx.Report.Review...)
+	}
 	if ctx.Report != nil && res != nil {
 		t := &AuditTiming{Total: ctx.Total, Selection: res.Duration, SelectionPhases: res.Phases, BuildPhases: ctx.Report.Phases,
 			SelectionSteps: topSteps(res.Steps), BuildSteps: topSteps(ctx.Report.Steps)}
@@ -261,12 +285,25 @@ func (a *MaskAudit) Write(dir string) (string, error) {
 	if err := mkdirData(dir); err != nil {
 		return "", err
 	}
-	base := filepath.Join(dir, fmt.Sprintf("%s_%s", schemaSetName(splitSchemas(a.TargetSchema)), a.Time.Format("20060102_150405")))
 	b, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	if err := writeDataFile(base+".json", append(b, '\n')); err != nil {
+	b = []byte(redactValues(string(b))) // never data values in the report (DATA-003)
+	// the .json claims the name: two Builds in the same second get their own report
+	name, err := safeJoin(dir, fmt.Sprintf("%s_%s", schemaSetName(splitSchemas(a.TargetSchema)), a.Time.Format("20060102_150405")))
+	if err != nil {
+		return "", err
+	}
+	f, base, err := createUnique(name, ".json", dataFilePerm(), ".txt", ".md", ".pdf")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(append(b, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return "", err
 	}
 	installed := installAuditDefaults(dir) // the package's logo and template, the first time
@@ -274,6 +311,7 @@ func (a *MaskAudit) Write(dir string) (string, error) {
 	if tpl, err := os.ReadFile(filepath.Join(dir, "template.md")); err == nil {
 		md = a.MarkdownFrom(string(tpl))
 	}
+	md = redactValues(md)
 	if err := writeDataFile(base+".md", []byte(md)); err != nil {
 		return "", err
 	}
@@ -282,7 +320,7 @@ func (a *MaskAudit) Write(dir string) (string, error) {
 	if err := writeDataFile(base+".pdf", pdf); err != nil {
 		return "", err
 	}
-	return base + ".txt", writeDataFile(base+".txt", []byte(a.Text()))
+	return base + ".txt", writeDataFile(base+".txt", []byte(redactValues(a.Text())))
 }
 
 func (a *MaskAudit) Text() string {
@@ -297,6 +335,9 @@ func (a *MaskAudit) Text() string {
 	if a.SourceServer != "" {
 		fmt.Fprintf(&b, "            %s\n", a.SourceServer)
 	}
+	if a.SourceIdentity != "" {
+		fmt.Fprintf(&b, "            %s\n", a.SourceIdentity)
+	}
 	if a.SourceIndexes != "" {
 		fmt.Fprintf(&b, "Temporary source indexes: %s\n", a.SourceIndexes)
 	}
@@ -304,6 +345,30 @@ func (a *MaskAudit) Text() string {
 		fmt.Fprintf(&b, "Foreign keys NOT VALID: %s\n", a.NotValidFKs)
 	}
 	fmt.Fprintf(&b, "Target:     %s %s %s\n", a.Target, schemaWord(a.TargetSchema), a.TargetSchema)
+	if a.TargetIdentity != "" {
+		fmt.Fprintf(&b, "            %s\n", a.TargetIdentity)
+	}
+	if a.ExternalDropped != "" && a.ExternalDropped != "none" {
+		fmt.Fprintf(&b, "Objects in other schemas dropped: %s\n", a.ExternalDropped)
+	}
+	if a.ReleaseCheck != "" {
+		fmt.Fprintf(&b, "Release check: %s\n", a.ReleaseCheck)
+	}
+	if a.SourceConnection != "" {
+		fmt.Fprintf(&b, "Source connection: %s\n", a.SourceConnection)
+	}
+	if a.TargetConnection != "" {
+		fmt.Fprintf(&b, "Target connection: %s\n", a.TargetConnection)
+	}
+	if a.Logins != "" {
+		fmt.Fprintf(&b, "Logins: %s\n", a.Logins)
+	}
+	if a.ProfileSaved != "" {
+		fmt.Fprintf(&b, "Profile saved: %s\n", a.ProfileSaved)
+	}
+	if a.DiagnosticLog != "" {
+		fmt.Fprintf(&b, "Diagnostic logging was on: %s\n", a.DiagnosticLog)
+	}
 	fmt.Fprintf(&b, "Seed:       %d\n", a.Seed)
 	fmt.Fprintf(&b, "Run by:     %s (operating-system user)\n", dash(a.OSUser))
 	fmt.Fprintf(&b, "Policy:     %s (fingerprint %s), locale %s\n", a.Policy, a.PolicyFingerprint, a.Locale)
@@ -326,8 +391,8 @@ func (a *MaskAudit) Text() string {
 			empty++
 		}
 	}
-	fmt.Fprintf(&b, "Summary:    %d masked (%d of them in tables with no copied rows), %d kept, %d not sensitive, %d NOT masked (no rule or not applied)\n",
-		a.Counts[MaskMasked], empty, a.Counts[MaskKept], a.Counts[MaskNotSensitive], a.Counts[MaskNoRule]+a.Counts[MaskNotApplied])
+	fmt.Fprintf(&b, "Summary:    %d masked (%d of them only partially, %d in tables with no copied rows), %d kept, %d not sensitive, %d NOT masked (no rule or not applied)\n",
+		a.Counts[MaskMasked], a.partialCount(), empty, a.Counts[MaskKept], a.Counts[MaskNotSensitive], a.Counts[MaskNoRule]+a.Counts[MaskNotApplied])
 
 	table := func(header string, lines []string) {
 		tw := tabwriter.NewWriter(&b, 2, 4, 2, ' ', 0)
@@ -482,6 +547,12 @@ func (a *MaskAudit) Text() string {
 	section("Marked not sensitive by the DBA", []string{MaskNotSensitive}, "column\tdetected as", func(c *MaskColumn) string {
 		return fmt.Sprintf("%s\t%s", c.ID(), dash(c.Category))
 	})
+	if len(a.DefinitionReview) > 0 {
+		fmt.Fprintf(&b, "\nDefinitions to review (%d):\n", len(a.DefinitionReview))
+		for _, r := range a.DefinitionReview {
+			fmt.Fprintf(&b, "  %s\n", r)
+		}
+	}
 	return b.String()
 }
 
@@ -585,11 +656,20 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		{"Build", a.Time.Format("2006-01-02 15:04:05 MST")},
 		{"Source", a.Source + " " + schemaWord(a.SourceSchema) + " `" + a.SourceSchema + "`"},
 		{"Source server", dash(a.SourceServer)},
+		{"Source identity", dash(a.SourceIdentity)},
+		{"Source connection", dash(a.SourceConnection)},
 		{"Temporary source indexes", dash(a.SourceIndexes)},
 		{"Foreign keys NOT VALID", dash(a.NotValidFKs)},
 		{"Target", a.Target + " " + schemaWord(a.TargetSchema) + " `" + a.TargetSchema + "`"},
+		{"Target identity", dash(a.TargetIdentity)},
+		{"Target connection", dash(a.TargetConnection)},
+		{"Objects in other schemas dropped", dash(a.ExternalDropped)},
+		{"Release check", dash(a.ReleaseCheck)},
+		{"Profile saved", dash(a.ProfileSaved)},
+		{"Diagnostic logging", diagText(a.DiagnosticLog)},
 		{"Seed", fmt.Sprint(a.Seed)},
 		{"Run by", dash(a.OSUser) + " (operating-system user)"},
+		{"Logins", dash(a.Logins)},
 		{"Rows copied", fmtCount(copied)},
 		{"Policy", fmt.Sprintf("%s (fingerprint %s), locale %s%s", a.Policy, a.PolicyFingerprint, a.Locale, policyNote(a.PolicyStatus))},
 		{"Locales", dash(a.Locales)},
@@ -597,8 +677,8 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		{"Content detection", detect},
 	})
 	start("summary")
-	fmt.Fprintf(b, "\n**Summary:** %d columns masked (%d of them in tables with no copied rows), %d kept, %d not sensitive, **%d NOT masked**.\n",
-		a.Counts[MaskMasked], empty, a.Counts[MaskKept], a.Counts[MaskNotSensitive], a.Counts[MaskNoRule]+a.Counts[MaskNotApplied])
+	fmt.Fprintf(b, "\n**Summary:** %d columns masked (%d of them **only partially**, %d in tables with no copied rows), %d kept, %d not sensitive, **%d NOT masked**.\n",
+		a.Counts[MaskMasked], a.partialCount(), empty, a.Counts[MaskKept], a.Counts[MaskNotSensitive], a.Counts[MaskNoRule]+a.Counts[MaskNotApplied])
 
 	// time breakdown
 	start("time_breakdown")
@@ -741,6 +821,19 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 	notMasked("Marked not sensitive by the DBA", []string{MaskNotSensitive}, []string{"Column", "Detected as"},
 		func(c *MaskColumn) []string { return []string{"`" + c.ID() + "`", dash(c.Category)} })
 
+	// definitions copied from the source to review (BUG-003)
+	start("definition_review")
+	fmt.Fprintf(b, "\n## Definitions to review (%d)\n\n", len(a.DefinitionReview))
+	if len(a.DefinitionReview) == 0 {
+		b.WriteString("None: no copied function, view, trigger, rule or policy still mentions the source schema or builds SQL at run time.\n")
+	} else {
+		b.WriteString("Copied definitions that still mention the source schema, or build SQL at run time (their schema names cannot be rewritten). " +
+			"In the source database such code can still read or write the source schema: check each one.\n\n")
+		for _, r := range a.DefinitionReview {
+			fmt.Fprintf(b, "- %s\n", r)
+		}
+	}
+
 	// Build context
 	start("tables")
 	fmt.Fprintf(b, "\n## Tables (%d)\n\n", len(a.Tables))
@@ -784,6 +877,16 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		"source_server":       a.SourceServer,
 		"source_indexes":      dash(a.SourceIndexes),
 		"not_valid_fks":       dash(a.NotValidFKs),
+		"source_identity":     dash(a.SourceIdentity),
+		"target_identity":     dash(a.TargetIdentity),
+		"external_dropped":    dash(a.ExternalDropped),
+		"release_check":       dash(a.ReleaseCheck),
+		"diagnostic_log":      diagText(a.DiagnosticLog),
+		"profile_saved":       dash(a.ProfileSaved),
+		"logins":              dash(a.Logins),
+		"source_connection":   dash(a.SourceConnection),
+		"target_connection":   dash(a.TargetConnection),
+		"partial_count":       fmt.Sprint(a.partialCount()),
 		"target":              a.Target,
 		"seed":                fmt.Sprint(a.Seed),
 		"rows_copied":         fmtCount(copied),
@@ -857,4 +960,23 @@ func policyNote(status string) string {
 		return ""
 	}
 	return "; **" + status + "**"
+}
+
+// partialCount: masked columns that are only partially masked.
+func (a *MaskAudit) partialCount() int {
+	n := 0
+	for _, c := range a.Columns {
+		if c.Status == MaskMasked && c.Partial {
+			n++
+		}
+	}
+	return n
+}
+
+// diagText: the diagnostic logging line of the audit report.
+func diagText(path string) string {
+	if path == "" {
+		return "off"
+	}
+	return "was on: " + path + " (may contain data values; kept only for the user who ran the Build)"
 }

@@ -95,8 +95,9 @@ in one shared folder per computer, for every user of pgTestBuilder:
 (folders profiles, policies, locales and audit inside). The program creates
 the folder where the system allows it (on Linux: install.sh run with sudo).
 Giving the users of pgTestBuilder write access to it (e.g. a group, and a
-umask of 002 or a default ACL so new files stay group-writable) is up to the
-administrator. When the folder cannot be used, pgTestBuilder in your home
+umask of 007 or a default ACL so new files stay group-writable and closed to
+other users) is up to the administrator. The program creates its own files for
+the group only (folders 770, files 660; in a personal folder 700 and 600). When the folder cannot be used, pgTestBuilder in your home
 folder is used and the Log says why. Started from a folder that already has
 "profiles" or "policies", that folder is used (e.g. a USB stick). The Log
 shows which folder is used; the "Data folder" button opens it.
@@ -338,12 +339,12 @@ if [ -d "$D" ]; then
 else
 	mkdir -p "$D"
 	chown "$U:$G" "$D"
-	chmod 2775 "$D" # setgid: new files and folders get group $G
+	chmod 2770 "$D" # setgid: new files and folders get group $G; other users no access (1.5.0)
 	if command -v setfacl >/dev/null 2>&1; then
-		setfacl -d -m u::rwx,g::rwx,o::rx "$D" # new files stay group-writable, whatever the umask
+		setfacl -d -m u::rwx,g::rwx,o::--- "$D" # new files stay group-writable and closed to others, whatever the umask
 	else
 		echo "Note: setfacl (package acl) is not installed: pgTestBuilder keeps its own files group-writable,"
-		echo "but files you create or replace in $D by hand follow your umask (use umask 002)."
+		echo "but files you create or replace in $D by hand follow your umask (use umask 007)."
 	fi
 	echo "Shared data folder $D: owner $U, group $G; every member of $G can use and change"
 	echo "the profiles, policy, locales and audit reports (add users with: usermod -aG $G <user>)."

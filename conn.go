@@ -20,6 +20,11 @@ type ConnSettings struct {
 	Password string `json:"-"`
 	SSLMode  string `json:"sslmode"`
 	Schema   string `json:"schema"`
+	// 1.5.0 (SEC-005): certificate files, paths only. SSLRootCert is the CA that
+	// signed the server's certificate (empty: the computer's trust store).
+	SSLRootCert string `json:"sslrootcert,omitempty"`
+	SSLCert     string `json:"sslcert,omitempty"`
+	SSLKey      string `json:"sslkey,omitempty"`
 }
 
 func (c ConnSettings) URL() string {
@@ -31,6 +36,11 @@ func (c ConnSettings) URL() string {
 	}
 	q := url.Values{}
 	q.Set("sslmode", c.SSLMode)
+	for k, v := range map[string]string{"sslrootcert": c.SSLRootCert, "sslcert": c.SSLCert, "sslkey": c.SSLKey} {
+		if v = strings.TrimSpace(v); v != "" {
+			q.Set(k, v)
+		}
+	}
 	q.Set("application_name", "pgTestBuilder")
 	q.Set("connect_timeout", "10")
 	u.RawQuery = q.Encode()

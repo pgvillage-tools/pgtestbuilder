@@ -24,11 +24,12 @@ import (
 //     with a warning.
 //
 // Write access for the users of the tool is the customer's responsibility (a
-// group, ACLs): the program never changes rights. In the shared folder it asks
-// for group-write (folders 775, files 664), so the customer's group or default
-// ACL decides. In the shared folder the program also uses umask 002 for itself
-// (setSharedUmask, Linux and macOS), so a login umask of 022 does not take the
-// group-write away from its own new files.
+// group, ACLs): the program never changes the rights of existing files. New
+// files and folders (1.5.0, DATA-003): in the shared folder group-only (folders
+// 770, files 660), with umask 007 for the program itself (setSharedUmask, Linux
+// and macOS), so logs, audit reports and profiles are readable by the group and
+// not by other users of the computer; in a personal folder only the user (700,
+// 600).
 
 // dataShared: the data folder is the shared one (files asked group-writable).
 var dataShared bool
@@ -85,7 +86,7 @@ func findDataDir() dataDirInfo {
 		"with other users; an administrator creates it once and gives the users of pgTestBuilder write access "+
 		"(e.g. a group)", shared, err)
 	if runtime.GOOS == "linux" {
-		warn += ", e.g. sudo mkdir -p " + shared + " && sudo chgrp pgtestbuilder " + shared + " && sudo chmod 2775 " + shared
+		warn += ", e.g. sudo mkdir -p " + shared + " && sudo chgrp pgtestbuilder " + shared + " && sudo chmod 2770 " + shared
 	}
 	return dataDirInfo{Dir: dir, Why: "pgTestBuilder in your home folder", Warning: warn}
 }
@@ -94,7 +95,7 @@ func findDataDir() dataDirInfo {
 // the system allows it) and checks that this user can write in it.
 func ensureSharedDir(dir string) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(dir, 0o775); err != nil {
+		if err := os.MkdirAll(dir, 0o770); err != nil {
 			return err
 		}
 	}
@@ -128,9 +129,9 @@ func isSharedDataDir(dir string) bool {
 
 // mkdirData creates a folder in the data folder (asked group-writable when shared).
 func mkdirData(dir string) error {
-	perm := os.FileMode(0o755)
+	perm := os.FileMode(0o700)
 	if dataShared {
-		perm = 0o775
+		perm = 0o770
 	}
 	return os.MkdirAll(dir, perm)
 }
@@ -138,13 +139,17 @@ func mkdirData(dir string) error {
 // dataFilePerm: the rights a new file in the data folder is created with.
 func dataFilePerm() os.FileMode {
 	if dataShared {
-		return 0o664
+		return 0o660
 	}
-	return 0o644
+	return 0o600
 }
 
 // writeDataFile writes a file in the data folder (asked group-writable when shared).
+// A symbolic link is refused (DATA-004).
 func writeDataFile(path string, b []byte) error {
+	if err := notALink(path); err != nil {
+		return err
+	}
 	return os.WriteFile(path, b, dataFilePerm())
 }
 

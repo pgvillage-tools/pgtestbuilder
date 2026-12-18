@@ -6,6 +6,14 @@ This site is published per release; pick a version with the switcher at the top 
 ## What is new per version
 
 
+- **1.5.0**: the answers to the code review of December 2026: source and target identified by
+  cluster and database (also inside the Build), production databases refused, objects in other
+  schemas only dropped with a reason, one lock per target schema; one release check for the
+  window and the command line (*Fix first* or build with a reason); random samples, strict privacy
+  mode and full replacement of free text and JSON (allowlist); no data values in logs and reports,
+  diagnostic logging, group-only files and safe file names; SSL *verify-full* by default and a
+  superuser warning with an example login script; copied definitions rewritten with an SQL lexer
+  and listed for review; a shorter checks window.
 - **1.4.3**: unique-safe masking on UNIQUE columns (equal fake names, companies and logins
   numbered, Type4Type one-to-one), the option *Add a counter (every value unique)* per column
   (also in *Set method...*), and the method *Fake username* with login detection ([Masking design §4](design/masking-design.md#4-methods)).

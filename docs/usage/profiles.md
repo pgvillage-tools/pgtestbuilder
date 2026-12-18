@@ -26,15 +26,19 @@ They are in one shared data folder per computer:
 - The program creates the folder where the system allows it (macOS, Windows).
 - **Linux: `sudo ./install.sh`** installs in `/usr/local` and creates `/var/lib/pgTestBuilder`.
   The user who runs sudo becomes the owner and **his primary group the group** of the data
-  folder and of pgTestBuilder's files in `/usr/local` (mode 2775 with setgid, so new files get
+  folder and of pgTestBuilder's files in `/usr/local` (mode 2770 with setgid, so new files get
   that group; with `setfacl` also a default ACL). Every member of that group (e.g. the PostgreSQL
   admins) can then use and change the shared profiles, policy, locales and reports; add users
   with `usermod -aG <group> <user>`. An existing folder is left as it is. Without sudo,
   `install.sh` installs in `~/.local` for one user, without a shared folder.
 - **Write access is otherwise up to the customer**: the program never changes the rights of
-  existing files. In the shared folder it creates folders as 775 and files as 664 and uses
-  umask 002 for itself (Linux, macOS), so its own new files stay group-writable whatever the
-  login umask. Files created by hand follow the user's umask (use 002, or the ACL above). On
+  existing files. In the shared folder it creates folders as 770 and files as 660 and uses
+  umask 007 for itself (Linux, macOS), so its own new files stay group-writable whatever the
+  login umask, and are not readable by other users of the computer (1.5.0: logs and audit
+  reports can name tables and columns). In a personal folder: 700 and 600. Files created by
+  hand follow the user's umask (use 007, or the ACL above). A diagnostic log is always only for
+  the user who made it (600). The program does not write through a symbolic link in the data
+  folder, and file names made from a schema or user name keep only A–Z a–z 0–9 . _ + - (1.5.0). On
   Windows, give the users *Modify* on `C:\ProgramData\pgTestBuilder` (by default a file made by
   one user can only be read by the others).
 - When the shared folder cannot be used (Linux without the folder, no write access), the folder
@@ -50,3 +54,18 @@ They are in one shared data folder per computer:
 - The audit report says who ran the Build (`Run by: <OS user>`, `{{os_user}}` in a template);
   the Build log and the command-line log too.
 - The command line uses the folder of the profile it runs (`--profile`), as before.
+
+## Registered test targets
+
+An administrator can limit Build (window and command line) to registered test targets with a
+file `targets.json` in the data folder, next to `profiles/` (1.5.0):
+
+```json
+{ "allowed": ["10.0.0.3:5432/nibble_test/ni_*", "db-test.example.org:5432/*/ni_*"] }
+```
+
+Each pattern is `host:port/database/schema` as typed in the target login, with `*` and `?` as
+wildcards (case is ignored; no port means 5432). When the file exists, every target schema must
+match a pattern, otherwise the target check refuses it, and the Build checks it again. Without the
+file every target is allowed, as before. A file that cannot be read allows no target at all. The
+file is kept by the administrator, not by pgTestBuilder.
