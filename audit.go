@@ -17,18 +17,19 @@ import (
 type MaskAudit struct {
 	Time              time.Time      `json:"time"`
 	Source            string         `json:"source"`
-	SourceServer      string         `json:"source_server"`               // product as version() reports it
-	SourceIndexes     string         `json:"source_indexes"`              // temporary source indexes of this run ("none" or the list)
-	NotValidFKs       string         `json:"not_valid_foreign_keys"`      // foreign keys to Structure only tables ("none" or the list)
-	SourceIdentity    string         `json:"source_identity"`             // cluster and database of the source
-	TargetIdentity    string         `json:"target_identity"`             // cluster and database of the target
-	ExternalDropped   string         `json:"external_dropped"`            // objects in other schemas dropped with the target ("none" or who, why and which)
-	ReleaseCheck      string         `json:"release_check"`               // "passed", or the problems and who built anyway, and why
-	DiagnosticLog     string         `json:"diagnostic_log,omitempty"`    // 1.5.0: the diagnostic log file, when diagnostic logging was on
-	ProfileSaved      string         `json:"profile_saved,omitempty"`     // 1.5.0: who saved the profile last, and when
-	SourceConnection  string         `json:"source_connection,omitempty"` // 1.5.0: sslmode, encryption, server identity verified
-	DefinitionReview  []string       `json:"definition_review,omitempty"` // 1.5.0 (BUG-003): copied definitions to review
-	Logins            string         `json:"logins,omitempty"`            // 1.5.0: the logins, and whether a superuser was used
+	SourceServer      string         `json:"source_server"`                // product as version() reports it
+	SourceIndexes     string         `json:"source_indexes"`               // temporary source indexes of this run ("none" or the list)
+	NotValidFKs       string         `json:"not_valid_foreign_keys"`       // foreign keys to Structure only tables ("none" or the list)
+	SourceIdentity    string         `json:"source_identity"`              // cluster and database of the source
+	TargetIdentity    string         `json:"target_identity"`              // cluster and database of the target
+	ExternalDropped   string         `json:"external_dropped"`             // objects in other schemas dropped with the target ("none" or who, why and which)
+	ReleaseCheck      string         `json:"release_check"`                // "passed", or the problems and who built anyway, and why
+	DiagnosticLog     string         `json:"diagnostic_log,omitempty"`     // 1.5.0: the diagnostic log file, when diagnostic logging was on
+	ProfileSaved      string         `json:"profile_saved,omitempty"`      // 1.5.0: who saved the profile last, and when
+	SourceConnection  string         `json:"source_connection,omitempty"`  // 1.5.0: sslmode, encryption, server identity verified
+	DefinitionReview  []string       `json:"definition_review,omitempty"`  // 1.5.0 (BUG-003): copied definitions to review
+	DefinitionChanges []string       `json:"definition_changes,omitempty"` // 1.5.1: definitions pgTestBuilder changed
+	Logins            string         `json:"logins,omitempty"`             // 1.5.0: the logins, and whether a superuser was used
 	TargetConnection  string         `json:"target_connection,omitempty"`
 	SourceSchema      string         `json:"source_schema"`
 	Target            string         `json:"target"`
@@ -218,6 +219,7 @@ func NewMaskAudit(m *Masker, src, tgt ConnSettings, seed uint64, pol *MaskPolicy
 	sort.Slice(a.KeyGroups, func(i, j int) bool { return a.KeyGroups[i].Leader < a.KeyGroups[j].Leader })
 	if ctx.Report != nil {
 		a.DefinitionReview = append([]string(nil), ctx.Report.Review...)
+		a.DefinitionChanges = append([]string(nil), ctx.Report.Rewrites...)
 	}
 	if ctx.Report != nil && res != nil {
 		t := &AuditTiming{Total: ctx.Total, Selection: res.Duration, SelectionPhases: res.Phases, BuildPhases: ctx.Report.Phases,
@@ -553,6 +555,12 @@ func (a *MaskAudit) Text() string {
 			fmt.Fprintf(&b, "  %s\n", r)
 		}
 	}
+	if len(a.DefinitionChanges) > 0 {
+		fmt.Fprintf(&b, "\nChanged by pgTestBuilder (%d):\n", len(a.DefinitionChanges))
+		for _, r := range a.DefinitionChanges {
+			fmt.Fprintf(&b, "  %s\n", r)
+		}
+	}
 	return b.String()
 }
 
@@ -830,6 +838,14 @@ func (a *MaskAudit) mdSections() (order []string, secs map[string]string, fields
 		b.WriteString("Copied definitions that still mention the source schema, or build SQL at run time (their schema names cannot be rewritten). " +
 			"In the source database such code can still read or write the source schema: check each one.\n\n")
 		for _, r := range a.DefinitionReview {
+			fmt.Fprintf(b, "- %s\n", r)
+		}
+	}
+	if len(a.DefinitionChanges) > 0 {
+		// 1.5.1: rewrites that change what a definition refers to, made by the tool
+		fmt.Fprintf(b, "\n**Changed by pgTestBuilder (%d):** definitions whose meaning the tool changed so they work on the target "+
+			"schema. Check that this is what the test database needs.\n\n", len(a.DefinitionChanges))
+		for _, r := range a.DefinitionChanges {
 			fmt.Fprintf(b, "- %s\n", r)
 		}
 	}

@@ -33,6 +33,10 @@ func safeFileName(name string) string {
 		s = strings.ReplaceAll(s, "..", ".")
 	}
 	s = strings.TrimLeft(s, ".")
+	if strings.HasPrefix(s, "-") {
+		// 1.5.1: a name starting with "-" is read as an option by ls, rm, etc.
+		s = "_" + strings.TrimLeft(s, "-")
+	}
 	if len(s) > maxFileName {
 		s = s[:maxFileName]
 	}

@@ -343,6 +343,10 @@ func runProfile(args []string) int {
 			log.say("⚠ The %s %s is %s: users outside the DBA group can change what this run does", f.what, f.path, why)
 		}
 	}
+	if w, fix := dataFolderWarning(base, isSharedDataDir(base)); w != "" {
+		log.say("⚠ %s", w)
+		log.say("    To close them: %s", fix)
+	}
 	if prof.SavedBy != "" {
 		log.say("Profile last saved by %s", prof.SavedText())
 	}
@@ -381,7 +385,7 @@ func runProfile(args []string) int {
 	log.say("Connecting to source %s, %s %s ...", src, schemaWord(src.Schema), src.Schema)
 	srcInfo, checks, cat, err := runBackend.source(ctx, src)
 	for _, ch := range checks {
-		log.say("Source check: %s", ch.Msg)
+		log.say("Source check: %s%s", ch.Mark(), ch.Msg)
 	}
 	if err == nil && checks.HasError() {
 		err = errors.New("the source checks failed")
@@ -445,8 +449,7 @@ func runProfile(args []string) int {
 		if rc.Strict {
 			mode = " (strict privacy mode)"
 		}
-		return fail(code, "release check%s: %s:\n%s\nDecide about them in the window (a method, Keep with a reason, "+
-			"or Not sensitive) and save the profile", mode, strings.Join(rc.Summary(), "; "), strings.Join(rc.Lines(20), "\n"))
+		return fail(code, "release check%s: %s:\n%s\n%s", mode, strings.Join(rc.Summary(), "; "), strings.Join(rc.Lines(20), "\n"), rc.Advice())
 	}
 	log.say("Release check: %s", rc.Audit("", ""))
 
@@ -461,7 +464,7 @@ func runProfile(args []string) int {
 	}
 	tgtInfo, tgtState, checks, err := runBackend.target(ctx, tgt, src, srcInfo, reg)
 	for _, ch := range checks {
-		log.say("Target check: %s", ch.Msg)
+		log.say("Target check: %s%s", ch.Mark(), ch.Msg)
 	}
 	if err == nil && checks.HasError() {
 		err = errors.New("the target checks failed")

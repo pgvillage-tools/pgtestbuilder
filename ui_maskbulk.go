@@ -330,6 +330,9 @@ func (u *appUI) onSetMethodShown() {
 		"The key methods (one-to-one map, long hash) are set per column: they change a whole key group.",
 		len(cols), u.mask.filter.Text))
 	head.Wrapping = fyne.TextWrapWord
+	// the confirmation opens after this window has closed: closing a window in
+	// Fyne also closes every window opened on top of it (Robert's test, 2026-12-18)
+	next := func() {}
 	d := formDialog(u.w, "Set method for shown columns", "Next...",
 		container.NewBorder(head, container.NewVBox(counter, onlyNew, widget.NewLabel("Reason (required for Keep):"), reason), nil, nil, scroll),
 		func(say func(string)) bool {
@@ -342,9 +345,15 @@ func (u *appUI) onSetMethodShown() {
 				u.w.Canvas().Focus(reason)
 				return false
 			}
-			u.confirmSetMethod(cols, byLabel[radio.Selected], counter.Checked, reason.Text, onlyNew.Checked)
+			method, cnt, why, only := byLabel[radio.Selected], counter.Checked, reason.Text, onlyNew.Checked
+			next = func() { u.confirmSetMethod(cols, method, cnt, why, only) }
 			return true
 		})
+	d.SetOnClosed(func() {
+		n := next
+		next = func() {}
+		n()
+	})
 	d.Resize(fyne.NewSize(620, 620))
 	d.Show()
 }

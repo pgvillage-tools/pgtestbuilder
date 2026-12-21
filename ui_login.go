@@ -341,7 +341,11 @@ func (u *appUI) connectSource(c ConnSettings, retry func()) {
 				return
 			}
 			for _, ch := range checks {
-				u.log("Source check: " + ch.Msg)
+				u.log("Source check: " + ch.Mark() + ch.Msg)
+			}
+			if w, fix := dataFolderWarning(u.data.Dir, u.data.Shared); w != "" {
+				// 1.5.1: shown with the source checks (not logged again: the Log has it from the start)
+				checks.add(CheckWarn, "%s\nTo close them (the command is also in the Log):\n%s", w, fix)
 			}
 			u.askSuperuser("source", c, info, retry, func() {
 				u.srcForm.save(u.a.Preferences(), c)
@@ -475,7 +479,7 @@ func (u *appUI) connectTarget(c ConnSettings, retry func()) {
 				return
 			}
 			for _, ch := range checks {
-				u.log("Target check: " + ch.Msg)
+				u.log("Target check: " + ch.Mark() + ch.Msg)
 			}
 			u.askSuperuser("target", c, info, retry, func() {
 				u.tgtForm.save(u.a.Preferences(), c)

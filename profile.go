@@ -64,6 +64,9 @@ type Profile struct {
 	// DetectedColumns (1.5.0): every column and its type at the last Detect, so the
 	// release check (strict privacy mode) sees columns added or changed since.
 	DetectedColumns map[string]string `json:"detected_columns,omitempty"`
+	// JSONSeen (1.5.1): per JSON column, every object path ($.a.b) seen in the
+	// documents of the last Detect (no values), to check allowlist and paths.
+	JSONSeen map[string][]string `json:"json_seen,omitempty"`
 	// The masking policy the rules were last saved with: its fingerprint and what
 	// it suggested per sensitive-looking column ("category:method"). On the next
 	// load a changed policy is compared with this (see checkPolicyChange).

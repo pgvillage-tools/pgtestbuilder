@@ -5,6 +5,15 @@ This site is published per release; pick a version with the switcher at the top 
 
 ## What is new per version
 
+- **1.5.1**: JSON allowlist and paths checked against the paths *Detect* saw; JSON
+  values in full in the Masking preview; definitions changed by pgTestBuilder listed in the audit
+  report; ⚠ when the data folder is open to other users, with the commands for folders made
+  before 1.5.0 ([Profiles](usage/profiles.md)); no file name starting with `-`; Enter-Enter past
+  the superuser window; the release check says when Detect must run again (and the command line
+  what to do); ⚠ / ✗ on check lines in the Log and the run log; no Dutch license plate seen in
+  names like "Nova 12"; the Policy line refreshed on Save; a tidier JSON method window; and the
+  fixes from the tests of 1.5.0 (JSON window modes, *Set method...* confirmation, strict mode
+  counting, "N marked not sensitive" in the summary).
 
 - **1.5.0**: the answers to the code review of December 2026: source and target identified by
   cluster and database (also inside the Build), production databases refused, objects in other

@@ -131,6 +131,16 @@ var _ = Describe("Release check and masking defaults (SEC-001, DATA-001, DATA-00
 			rc := check(catalog(), withColumns(saved(pol, rules)), pol, all)
 			Expect(kinds(rc)).To(ConsistOf("unclassified customers.id", "unclassified customers.country", "unclassified logs.id"))
 		})
+		It("counts a sensitive-looking column without a rule once (Robert's test, 2026-12-21)", func() {
+			pol := strict()
+			rules := map[string]ColumnRule{}
+			for k, v := range decided {
+				rules[k] = v
+			}
+			delete(rules, "logs.email")
+			rc := check(catalog(), withColumns(saved(pol, rules)), pol, all)
+			Expect(kinds(rc)).To(ConsistOf("unmasked logs.email"))
+		})
 		It("wants Detect, and sees columns added or changed since", func() {
 			pol := strict()
 			prof := saved(pol, decided)
@@ -142,6 +152,13 @@ var _ = Describe("Release check and masking defaults (SEC-001, DATA-001, DATA-00
 			Expect(kinds(check(catalog(), prof, pol, all))).To(ConsistOf("detect changed customers.country", "detect changed logs.email"))
 			prof.DetectedColumns = nil // a Detect from before 1.5.0
 			Expect(check(catalog(), prof, pol, all).Lines(0)).To(ContainElement(ContainSubstring("run Detect again")))
+			rc := check(catalog(), prof, pol, all)
+			Expect(rc.Summary()).To(Equal([]string{"Detect must run again: the last one did not record the columns (strict privacy mode)"}))
+			Expect(rc.Advice()).To(Equal("Run Detect in the window and save the profile"))
+			prof = withColumns(saved(pol, decided))
+			delete(prof.DetectedColumns, "customers.country")
+			Expect(check(catalog(), prof, pol, all).Advice()).To(Equal(
+				"Run Detect in the window, then decide about the columns (a method, Keep with a reason, or Not sensitive) and save the profile"))
 		})
 		It("wants a reason for partial masking", func() {
 			pol := strict()
@@ -219,8 +236,12 @@ var _ = Describe("Release check and masking defaults (SEC-001, DATA-001, DATA-00
 				map[string]any{"allowlist": "none (every value replaced)"}))
 		})
 		It("reads the allowlist lines of the method window", func() {
-			Expect(parseAllowPaths("$.id\n contact.country \n# note\n$.a = fake_email\n\n$")).To(Equal(
-				[]string{"$.id", "$.contact.country", "$.a", "$"}))
+			got, err := parseAllowPaths("$.id\n contact.country \n# note\n\n$")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal([]string{"$.id", "$.contact.country", "$"}))
+			// a Paths line would keep the path unmasked: refused
+			_, err = parseAllowPaths("$.contact.country\n$.contact.email = fake_email")
+			Expect(err).To(MatchError(ContainSubstring("line 2")))
 		})
 		It("recognises medical, personnel and financial free text by name", func() {
 			cat := newTestCatalog([]*Table{ttable("hr", 10, id, tcol("id", "integer", true),

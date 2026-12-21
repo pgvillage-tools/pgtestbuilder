@@ -112,6 +112,10 @@ func (u *appUI) logDataDir() {
 	u.log("Maintained with love by Nibble IT | Postgres Professionals")
 	u.log("The source is only read, unless you approve temporary indexes; every Build runs in one transaction.")
 	u.log("Data folder: " + u.data.Dir + " (" + u.data.Why + "); OS user " + osUser())
+	if w, fix := dataFolderWarning(u.data.Dir, u.data.Shared); w != "" {
+		u.log("⚠ " + w)
+		u.log("    To close them: " + fix)
+	}
 	if u.data.Warning != "" {
 		u.log("Data folder warning: " + u.data.Warning)
 	}

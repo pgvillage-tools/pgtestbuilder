@@ -121,6 +121,7 @@ type Loader func(ctx context.Context, tx TxExec) error
 type BuildReport struct {
 	Warnings []string
 	Review   []string // definitions to review (StructurePlan.Review)
+	Rewrites []string // 1.5.1: definitions pgTestBuilder changed (StructurePlan.Rewrites)
 	Phases   []PhaseTime
 	Steps    []StepTime // DDL steps of 1 second or more (keys, indexes, foreign keys, ...)
 	Copies   []CopyTime // data copy per table
@@ -162,7 +163,8 @@ func buildLockSQL(schemas []string) string {
 // be nil) runs after the locks and before the first destructive statement: the
 // checks of BuildGuard on this transaction.
 func ExecutePlan(ctx context.Context, tx TxExec, p *StructurePlan, load Loader, guard func(ctx context.Context) error, progress func(string)) (*BuildReport, error) {
-	rep := &BuildReport{Warnings: append([]string(nil), p.Warnings...), Review: append([]string(nil), p.Review...)}
+	rep := &BuildReport{Warnings: append([]string(nil), p.Warnings...), Review: append([]string(nil), p.Review...),
+		Rewrites: append([]string(nil), p.Rewrites...)}
 	say := func(s string) {
 		if progress != nil {
 			progress(s)
