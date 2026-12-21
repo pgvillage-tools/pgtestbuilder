@@ -26,6 +26,7 @@ const (
 	RelPolicy       = "policy"         // the policy changed since the profile was saved
 	RelDetectNever  = "detect never"   // strict: Detect never ran
 	RelDetectChange = "detect changed" // strict: columns added or changed since Detect
+	RelDetectStale  = "detect stale"   // 1.5.1, strict: the last Detect did not record the columns (before 1.5.0)
 	RelUnclassified = "unclassified"   // strict: a column without an explicit decision
 	RelPartial      = "partial"        // strict: partial masking without a reason
 )
@@ -57,7 +58,7 @@ func (rc ReleaseCheck) HasKind(kind string) bool {
 	return false
 }
 
-var relOrder = []string{RelPolicy, RelUnmasked, RelNotApplied, RelKeepNoReason, RelDetectNever, RelDetectChange, RelPartial, RelUnclassified}
+var relOrder = []string{RelPolicy, RelUnmasked, RelNotApplied, RelKeepNoReason, RelDetectNever, RelDetectStale, RelDetectChange, RelPartial, RelUnclassified}
 
 var relTitle = map[string]string{
 	RelUnmasked:     "sensitive-looking column(s) without a rule",
@@ -65,6 +66,7 @@ var relTitle = map[string]string{
 	RelKeepNoReason: "column(s) on Keep without a reason",
 	RelPolicy:       "masking policy changed since the profile was saved",
 	RelDetectNever:  "content detection never run (strict privacy mode)",
+	RelDetectStale:  "Detect must run again: the last one did not record the columns (strict privacy mode)",
 	RelDetectChange: "column(s) added or changed since the last Detect (strict privacy mode)",
 	RelUnclassified: "column(s) without an explicit decision (strict privacy mode)",
 	RelPartial:      "partially masked column(s) without a reason (strict privacy mode)",
@@ -80,13 +82,31 @@ func (rc ReleaseCheck) Summary() []string {
 	for _, k := range relOrder {
 		switch {
 		case n[k] == 0:
-		case k == RelPolicy || k == RelDetectNever:
+		case k == RelPolicy || k == RelDetectNever || k == RelDetectStale:
 			out = append(out, relTitle[k])
 		default:
 			out = append(out, fmt.Sprintf("%d %s", n[k], relTitle[k]))
 		}
 	}
 	return out
+}
+
+// Advice (1.5.1) is what the command line tells the DBA to do in the window.
+func (rc ReleaseCheck) Advice() string {
+	var parts []string
+	if rc.HasKind(RelDetectNever) || rc.HasKind(RelDetectStale) || rc.HasKind(RelDetectChange) {
+		parts = append(parts, "run Detect in the window")
+	}
+	only := true // only Detect problems: nothing else to decide yet
+	for _, p := range rc.Problems {
+		if p.Kind != RelDetectNever && p.Kind != RelDetectStale {
+			only = false
+		}
+	}
+	if !only {
+		parts = append(parts, "decide about the columns (a method, Keep with a reason, or Not sensitive)")
+	}
+	return capFirst(strings.Join(parts, ", then ")) + " and save the profile"
 }
 
 // Lines lists the problems, most important kinds first, at most max per kind
@@ -159,8 +179,12 @@ type releaseInput struct {
 // CheckRelease runs the release check.
 func CheckRelease(in releaseInput) ReleaseCheck {
 	rc := ReleaseCheck{Strict: in.pol != nil && in.pol.StrictPrivacy}
+	reported := map[string]bool{} // columns with a problem already
 	add := func(kind, col, text string) {
 		rc.Problems = append(rc.Problems, ReleaseProblem{Kind: kind, Column: col, Text: text})
+		if col != "" {
+			reported[col] = true
+		}
 	}
 
 	// the policy the rules were made with
@@ -213,7 +237,7 @@ func CheckRelease(in releaseInput) ReleaseCheck {
 	}
 	if in.prof.DetectedAt != nil {
 		if in.prof.DetectedColumns == nil {
-			add(RelDetectChange, "", "the last Detect was before 1.5.0 and did not record the columns: run Detect again")
+			add(RelDetectStale, "", "the last Detect was before 1.5.0 and did not record the columns: run Detect again")
 		} else {
 			for _, tn := range in.cat.Names {
 				if !in.copied(tn) {
@@ -240,7 +264,8 @@ func CheckRelease(in releaseInput) ReleaseCheck {
 		}
 		for _, c := range in.cat.Tables[tn].Columns {
 			id := tn + "." + c.Name
-			if c.Generated != "" || decided[id] {
+			// one column, one problem: a column without a rule is reported as unmasked already
+			if c.Generated != "" || decided[id] || reported[id] {
 				continue
 			}
 			if _, ok := in.prof.ColumnRules[id]; ok {

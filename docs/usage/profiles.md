@@ -38,7 +38,21 @@ They are in one shared data folder per computer:
   reports can name tables and columns). In a personal folder: 700 and 600. Files created by
   hand follow the user's umask (use 007, or the ACL above). A diagnostic log is always only for
   the user who made it (600). The program does not write through a symbolic link in the data
-  folder, and file names made from a schema or user name keep only A–Z a–z 0–9 . _ + - (1.5.0). On
+  folder, and file names made from a schema or user name keep only A–Z a–z 0–9 . _ + - (1.5.0),
+  never starting with a dot or a `-` (1.5.1).
+- **Upgrading from before 1.5.0** (Linux, macOS): folders and files made by an older version keep
+  their wider rights (e.g. `audit` 775, `profiles` 755: readable by every user of the computer).
+  Since 1.5.1 the Log and the source checks show ⚠ with the folders and the command that closes
+  them. In the shared folder (macOS `/Users/Shared/pgTestBuilder`, Linux `/var/lib/pgTestBuilder`):
+
+  ```
+  cd /Users/Shared/pgTestBuilder
+  chmod 770 . profiles policies locales audit logs
+  find profiles policies locales audit logs -type f -exec chmod 660 {} +
+  ```
+
+  (leave out a folder that does not exist; on Linux run it with sudo, or as the owner; in a
+  personal folder use 700 and 600). On
   Windows, give the users *Modify* on `C:\ProgramData\pgTestBuilder` (by default a file made by
   one user can only be read by the others).
 - When the shared folder cannot be used (Linux without the folder, no write access), the folder

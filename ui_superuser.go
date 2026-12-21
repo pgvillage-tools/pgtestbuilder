@@ -32,7 +32,8 @@ func (u *appUI) askSuperuser(what string, c ConnSettings, info ServerInfo, retry
 		retry()
 	})
 	script := widget.NewButton("Show example script", func() { u.showLoginScript(what, c, info) })
-	cont := widget.NewButtonWithIcon("Continue as superuser", theme.ConfirmIcon(), func() {
+	// 1.5.1: Continue has the focus, so a login with a superuser goes Enter-Enter
+	cont := newEnterButton("Continue as superuser", theme.ConfirmIcon(), func() {
 		d.Hide()
 		u.superuserBy = osUser()
 		u.log(fmt.Sprintf("⚠ %s login %s is a superuser: continuing as superuser (by %s)", capFirst(what), c.User, osUser()))
@@ -42,6 +43,7 @@ func (u *appUI) askSuperuser(what string, c ConnSettings, info ServerInfo, retry
 	d = dialog.NewCustomWithoutButtons("⚠ Superuser login",
 		container.NewVBox(text, container.NewHBox(layout.NewSpacer(), cancel, script, cont)), u.w)
 	d.Show()
+	u.w.Canvas().Focus(cont)
 }
 
 // showLoginScript shows the example script for a login with minimal rights.

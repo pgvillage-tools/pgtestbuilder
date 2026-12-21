@@ -127,6 +127,9 @@ func isSharedDataDir(dir string) bool {
 	return a == b || strings.HasPrefix(a, b+string(filepath.Separator))
 }
 
+// dataSubfolders are the folders of the data folder (1.5.1: their rights are checked).
+var dataSubfolders = []string{"profiles", "policies", "locales", "audit", "logs"}
+
 // mkdirData creates a folder in the data folder (asked group-writable when shared).
 func mkdirData(dir string) error {
 	perm := os.FileMode(0o700)

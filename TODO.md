@@ -1,6 +1,6 @@
 # TODO – pgTestBuilder
 
-Status of 2026-12-11 (after 1.4.3). pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
+Status of 2026-12-21 (after 1.5.1). pgdemo has its own TODO (`pgdemo/TODO.md` on the stick).
 
 ## Open
 
@@ -126,8 +126,140 @@ Still to do:
 - Done at the freeze (Claude): build/VERSION 1.5.0, releases/pgTestBuilder/1.5.0/ with
   RELEASE-1.5.0.md, the source archive and SHA256SUMS; docs/releases.md; AUDIT-2026-12.md
   statuses. Robert 2026-12-18: the three packages built, SHA256SUMS of all five files checked
-  OK; still to do: git.
+  OK; git done (Robert, 2026-12-18).
 - CI matrix PostgreSQL 15-18 (item 5 phase 2), promised to the auditor for BUG-001.
+- Tested by Robert after the freeze (2026-12-18, installed 1.5.0): the audit report rows Logins,
+  Source/Target connection, Profile saved, Diagnostic logging and the section Definitions to
+  review (0 for nibsec) - OK. Changed after the freeze (for 1.5.1): a full stop after
+  {{release_check}} in audit/template.md and template_example.md.
+- Found by Robert in 1.5.0 (2026-12-18), fixed for 1.5.1: the JSON method window carried the
+  text of one mode to another; switching from Paths to Allowlist with "$.contact.email =
+  fake_email" lines and Set would have KEPT those paths unmasked (the allowlist read the path of
+  "path = method"). Now each mode keeps its own text, an allowlist line with "=" is refused
+  (red line), the box shows 4 lines (ui_masking.go, release_test.go). Advice until 1.5.1: in
+  1.5.0 empty the box before Set when switching to Allowlist.
+- Found by Robert in 1.5.0 (2026-12-18), fixed for 1.5.1: Set method for shown columns did
+  nothing after Next...: the new window (red-line fix) opened the confirmation and then closed
+  itself, and closing a Fyne window also closes the windows opened on top of it. Now the
+  confirmation opens after the window has closed (ui_maskbulk.go). Tested by Robert (dev build):
+  the confirmation appears, 2 columns set, release check passed.
+- For 1.5.1, next coding session (Robert 2026-12-21): the superuser window gives *Continue as
+  superuser* the focus, so Enter confirms and a login with a superuser goes Enter-Enter (login
+  form, then this window). BUILT 2026-12-21 (round 2); tested by Robert 2026-12-21: Enter-Enter works. OK.
+- For 1.5.1, next coding session (Robert's test 2026-12-21): after Save the Policy line of the
+  Masking tab still says "the policy changed since the rules were saved (old -> new)" until the
+  profile is loaded again; the release check itself is right (the policy problem is gone).
+  Refresh the Policy line on Save. BUILT 2026-12-21 (round 2); tested by Robert (/Users/Shared profile): remark gone at Save, release check 208 -> 207. OK.
+- For 1.5.1, next coding session (Robert's test 2026-12-21): in strict mode, a Detect from before
+  1.5.0 (no columns recorded) shows in the release-check summary as "1 column(s) added or changed
+  since the last Detect"; it should say "Detect must run again (the last one did not record the
+  columns)". The detail line is right (release.go Summary). The command line's advice after it
+  ("Decide about them in the window: a method, Keep with a reason, or Not sensitive") should then
+  say "run Detect in the window and save the profile" (cli.go). BUILT 2026-12-21 (round 2, to test).
+- For 1.5.1, next coding session (Robert's test 2026-12-21, command line): the run log shows the
+  check lines without a mark ("Source check: Source login "postgres" is a superuser"); give
+  warnings and errors the same ⚠ / ✗ as the window (cli.go). BUILT 2026-12-21 (round 2); ⚠ seen in the window Log by Robert (run log: to see).
+- For 1.5.1, next coding session (Robert's test 2026-12-21): the Diagnostic logging confirmation
+  has fixed line breaks inside its sentences, which the window wraps again ("the full SQL of /
+  copied functions"); use one wrapped text without them (ui_dlog.go). BUILT 2026-12-21 (round 2); tested by Robert: one even paragraph. OK.
+- Tested by Robert 2026-12-21 (dev build, stick): diagnostic logging - confirmation, first line
+  "# DIAGNOSTIC: ...", the closing question (path, warning, delete by default), Close and delete
+  removes the file, the log analyser reads it - OK. The 0600 rights cannot be checked on the stick
+  (exFAT shows the same rights for every file): check in /Users/Shared with the installed version.
+  Also OK: Cmd-Q shows the closing question. A diagnostic file stays only when the program is
+  stopped without closing (the Terminal session it was started from ended; a crash): by design,
+  as documented for the detailed log.
+- For 1.5.1 (Robert 2026-12-18): the Masking summary counts "Not sensitive" separately: "37 with a
+  rule · 2 marked not sensitive" (it was left out of "with a rule" without a word; ui_masking.go).
+- Found by Robert in 1.5.0 (2026-12-21), fixed for 1.5.1: in strict mode a sensitive-looking
+  column without a rule was counted twice (unmasked and undecided). Now one column, one problem
+  (release.go, spec in release_test.go).
+- Tested by Robert 2026-12-21 (dev build, stick, "strict_privacy": true): strict mode end to end -
+  206 undecided columns set Not sensitive in one go, policy change gone after Save, a Detect from
+  before 1.5.0 asked again, the new random sample found "possibly license_plate" in projects.name
+  (DBA kept Not sensitive), release check (strict): passed. OK.
+- Tested by Robert 2026-12-21 (dev build, command line, strict mode, --log diagnostic): exit 2 with
+  the saved profile's old Detect (nothing written), after Save exit 0 with "Release check: passed
+  (strict privacy mode)", Profile last saved line, diagnostic log in audit/, the lexer's
+  'nibsec'::regnamespace rewrite in view fk_graph (Build warning). OK.
+- For 1.5.1, next coding session (Robert's test 2026-12-21): false positive - Detect marked
+  nibsec projects.name ("Mercury 2", "Aurora 3", "Falcon 1", ...) as "possibly license_plate"
+  (10 of the sample). Likely the German plate pattern (rePlateDE, detect.go: 1-3 letters, space,
+  1-2 letters, 1-4 digits) matching short project names; check which values matched, and tighten
+  the foreign plate detectors (e.g. only for locales the policy uses, or the hyphen form only).
+  BUILT 2026-12-21 (round 2; the cause was the Dutch detector); tested by Robert: Detect says
+  "projects.name: no longer sensitive-looking (was license_plate)", 40 -> 39 sensitive-looking. OK.
+- Build round 2026-12-21 (1.5.1, six items, specs in r151_test.go, 236 specs pass, vet linux /
+  windows / darwin OK): leading "-" in file names; JSON paths seen by Detect stored in the profile
+  (json_seen) and checked on Set in the JSON window (allowlist and paths; red line, Set again =
+  keep anyway, logged); Masking preview shows JSON in full (before/after, lines of 100) in a
+  label that opens at the left; audit "Changed by pgTestBuilder (n)" in the definitions section
+  (.md/.pdf/.txt, json field definition_changes); ⚠ data folder open to others (Log at start,
+  source checks, CLI run log) with the chmod command; upgrade note in docs/usage/profiles.md;
+  1.5.1 entry in docs/releases.md (in progress). Still to put in RELEASE-1.5.1.md at the freeze.
+- Build round 2 2026-12-21 (1.5.1, ten items; 238 specs pass; vet linux / windows / darwin OK):
+  superuser window Continue has the focus and takes Return/Enter (enterButton, ui_form.go);
+  Diagnostic confirmation without fixed line breaks; Policy line refreshed on Save
+  (updatePolicyLine, called by updateSummary); release check kind "Detect must run again" for a
+  Detect from before 1.5.0, CLI advice from ReleaseCheck.Advice ("Run Detect in the window ...");
+  ⚠ / ✗ on check lines in the Log and the CLI run log (Check.Mark); license plate false positive
+  was the DUTCH detector (isLicensePlateNL dropped the space: "Nova 12" -> NOVA12 = XXXX99), now
+  with separators only three groups of letters or digits count; JSON method window: JSON right
+  after "none", list 200 high, dialog 900; preview lines break after a space; data folder warning
+  "other users of this computer (outside the group)", command on a line of its own.
+- Tested by Robert 2026-12-21 (dev build, build round 1.5.1): JSON window $.contact.country ->
+  red line "Not in the documents Detect sampled", $.language accepted at once; Masking preview
+  JSON in full, opens at the left; audit "Changed by pgTestBuilder (1)" in .md/.txt/.json; data
+  folder ⚠ in the Log and the source checks (pgTestBuilder, profiles, policies, locales 0755,
+  audit 0775; logs 0770 left out); after the chmod all folders 0770. OK; after a restart no data folder ⚠ in the Log or the checks. OK.
+- For 1.5.1 polish (BUILT 2026-12-21, round 2; (a) tested by Robert: lines break after ", ", OK): (a) JSON preview breaks lines mid-word ("ne/wsletter"):
+  break after ", " or a space near 100; (b) data folder warning wording "users outside the group
+  of this computer" -> "other users of this computer (outside the group)"; (c) that Log line is
+  too long to read (runs off the screen): wrap it or put the command on its own line.
+- Noted (design, no change unless Robert asks): the JSON allowlist keeps booleans and null
+  (only strings and numbers are replaced), as the window says.
+- Found while testing: the old test report "-Test-_20261221_091535.*" in audit/ broke a plain
+  "ls -t *.md" (read as an option): the reason for the 1.5.1 fix. Robert removes it by hand.
+- Tested by Robert 2026-12-21 (dev build): the JSON method window - each mode keeps its own
+  text, an allowlist line with "= method" refused (red line), contact.country saved as
+  $.contact.country, status "JSON (allowlist: 1 kept)", the text box visible again. OK.
+- Tested by Robert 2026-12-21 (dev build, Build to ni_nibsec): JSON allowlist end to end.
+  Allowlist $.language: language kept (nl/en/de), contact.email and contact.phone filler text.
+  (First try with $.contact.country gave NULL: that key is not in the pgdemo data.) OK.
+- Tested by Robert 2026-12-21 (dev build): odd target schema "../Test Ä". Schema created with
+  exactly that name; audit report written inside audit/ as -Test-_20261221_091535.*, report
+  shows "schema ../Test Ä". OK.
+- For 1.5.1: safeFileName should not let a name start with "-" (a file "-Test-_..." is read as
+  an option by ls/rm in a shell). Replace a leading "-" like a leading dot. BUILT 2026-12-21
+  ("../Test Ä" now gives _Test-_...; to test).
+- Tested by Robert 2026-12-21 (dev build): Structure SQL window. Summary line, the warning
+  "view fk_graph: the schema reference 'nibsec'::regnamespace now points to the target schema",
+  SQL with BEGIN / search_path / DROP + CREATE SCHEMA. OK.
+- Approved by Robert 2026-12-21 for 1.5.1, BUILT 2026-12-21 (on the stick, to test): the audit report says "Definitions to review (0)" and
+  does not mention that the tool changed view fk_graph ('nibsec'::regnamespace -> target). That
+  warning (ddl.go, p.Warnings) is not in the report. Add a line per automatic rewrite to the
+  report, e.g. under the review section: "Changed by pgTestBuilder (1): view fk_graph ...".
+- Tested by Robert 2026-12-21 (macOS, shared folder /Users/Shared/pgTestBuilder): file rights.
+  logs/ drwxrwx--- (0770, made by 1.5.0); diagnostic log -rw------- (0600); detailed log
+  -rw-rw---- (0660). OK.
+- Found 2026-12-21: folders made before 1.5.0 keep their old rights (audit 0775, locales,
+  policies, profiles 0755: readable by other users of the computer). By design 1.5.0 never
+  changes existing rights, but RELEASE-1.5.0.md only mentions files, and gives no command.
+- Approved by Robert 2026-12-21 for 1.5.1, BUILT 2026-12-21 (on the stick, to test): upgrade note with the commands
+  (chmod 770 audit locales policies profiles; chmod 660 on the files in them), and a ⚠ check
+  at start when the data folder or a subfolder is open to others (like openToOthers for a
+  profile file).
+- Approved by Robert 2026-12-21 for 1.5.1, BUILT 2026-12-21 (on the stick, to test): warn when an allowlist path does not occur in the
+  documents Detect sampled ("$.contact.country not found in the sample").
+- Approved by Robert 2026-12-21 for 1.5.1, BUILT 2026-12-21 (on the stick, to test): Masking preview shows JSON values in full, wrapped,
+  starting at the left edge (now cut off after about 40 characters, box scrolled right).
+- For 1.5.1, next coding session: in the JSON method window the method list above the divider
+  is now so small that the JSON option is half cut off; give it a little more room
+  (ui_masking.go, split offset / list height). BUILT 2026-12-21 (round 2); tested by Robert: JSON right after "none", whole list visible. OK.
+- Strict mode decision (Robert 2026-12-18): every column needs an explicit choice, key columns
+  too (no exemption for keys that do not look sensitive). Clearing them in one go: Set method...
+  "Not sensitive" with "Only columns without a rule". Tested: 208 problems = 1 policy change +
+  4 partial without a reason + 203 undecided columns.
 
 ## Code review findings (2026-12-18)
 
@@ -555,6 +687,16 @@ Fixes for the next build (found in Robert's test; all four built 2026-12-18, on 
     the masking built the GUI way and the CLI way is the same; neither table counts as a problem.
 
 ## Released (latest first)
+
+**Released: pgTestBuilder 1.5.1** (frozen 2026-12-21, `releases/pgTestBuilder/1.5.1/`, see
+`RELEASE-1.5.1.md`). The fixes and improvements from Robert's tests of 1.5.0 (see "After the freeze
+of 1.5.0"): JSON path check and full JSON preview, "Changed by pgTestBuilder" in the audit report,
+data folder ⚠ with the chmod command, no file name starting with "-", Enter-Enter, Detect-again
+summary and CLI advice, ⚠ / ✗ on check lines, Dutch plate false positive, Policy line on Save, JSON
+window, and the post-freeze fixes. Source archive 139 entries / 96 Go files, identical to the tested
+working copy; default policy of 1.5.0 (without strict_privacy) in the archive. 266 specs. Packages,
+shasum and git: Robert. Still open: CLI run log marks and the new data folder wording (not seen),
+SSL verify-full, PostgreSQL 15 tester, CI matrix 15-18.
 
 **Released: pgTestBuilder 1.5.0** (frozen 2026-12-18, `releases/pgTestBuilder/1.5.0/`, see
 `RELEASE-1.5.0.md`; 1.4.3 unchanged). In it: the answers to the code review (items 10-22), the

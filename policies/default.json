@@ -4,6 +4,7 @@
   "locale": "NL",
   "sample_rows": 1000,
   "fallback_method": "type4type",
+  "strict_privacy": true,
   "categories": {
     "address": {
       "method": "fake_address"

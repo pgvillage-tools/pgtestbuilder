@@ -39,6 +39,10 @@ func (cs Checks) count(l CheckLevel) int {
 	return n
 }
 
+// Mark (1.5.1) is "⚠ " for a warning, "✗ " for an error and "" for a passed
+// check: for the run log of the command line, where the window shows its marks.
+func (c Check) Mark() string { return []string{"", "⚠ ", "✗ "}[c.Level] }
+
 func (cs Checks) String() string {
 	var b strings.Builder
 	for _, c := range cs {

@@ -35,6 +35,7 @@ type StructurePlan struct {
 	Tables          []TableRef   // created tables (no partitions), for ANALYZE
 	Warnings        []string
 	Review          []string // 1.5.0 (BUG-003): definitions to review (source schema still mentioned, dynamic SQL)
+	Rewrites        []string // 1.5.1: definitions whose meaning pgTestBuilder changed ('src'::regnamespace -> target)
 	Counts          map[string]int
 	External        []string // for Script only: objects in other schemas the DROP would remove (from the target check)
 }
@@ -92,6 +93,7 @@ func MergePlans(ps []*StructurePlan) *StructurePlan {
 			m.Warnings = append(m.Warnings, p.Src+": "+w)
 		}
 		m.Review = append(m.Review, p.Review...)
+		m.Rewrites = append(m.Rewrites, p.Rewrites...)
 		for k, v := range p.Counts {
 			m.Counts[k] += v
 		}
@@ -869,7 +871,9 @@ func BuildStructurePlanMulti(ctx context.Context, q JSONQuerier, src, tgt, owner
 			st := &(*list)[i]
 			if out, n := rewriteSchemaSQL(st.SQL, pl.src, pl.tgt, rewriteOpts{regnamespace: true, noIdents: true}); n > 0 {
 				st.SQL = out
-				p.Warnings = append(p.Warnings, fmt.Sprintf("%s %s: the schema reference '%s'::regnamespace now points to the target schema", st.Kind, st.Name, pl.src))
+				w := fmt.Sprintf("%s %s: the schema reference '%s'::regnamespace now points to the target schema", st.Kind, st.Name, pl.src)
+				p.Warnings = append(p.Warnings, w)
+				p.Rewrites = append(p.Rewrites, w)
 			}
 		}
 	}

@@ -35,3 +35,23 @@ func formDialog(w fyne.Window, title, okText string, body fyne.CanvasObject,
 		container.NewBorder(nil, container.NewVBox(problem, container.NewCenter(container.NewHBox(cancel, ok))), nil, nil, body), w)
 	return d
 }
+
+// enterButton (1.5.1) is a button that Return and Enter also press when it has
+// the focus (a Fyne button only reacts to Space), so a window can be confirmed
+// with the keyboard: give it the focus with Canvas().Focus after Show.
+type enterButton struct{ widget.Button }
+
+func newEnterButton(label string, icon fyne.Resource, tapped func()) *enterButton {
+	b := &enterButton{}
+	b.Text, b.Icon, b.OnTapped = label, icon, tapped
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *enterButton) TypedKey(ev *fyne.KeyEvent) {
+	if ev.Name == fyne.KeyReturn || ev.Name == fyne.KeyEnter {
+		b.Tapped(&fyne.PointEvent{})
+		return
+	}
+	b.Button.TypedKey(ev)
+}

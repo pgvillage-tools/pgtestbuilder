@@ -475,8 +475,40 @@ func isCreditCard(s string) bool {
 }
 
 func isLicensePlateNL(s string) bool {
-	p := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(s))
-	return len(p) == 6 && rePlateNL.MatchString(p)
+	u := strings.ToUpper(strings.TrimSpace(s))
+	p := strings.NewReplacer("-", "", " ", "").Replace(u)
+	if len(p) != 6 || !rePlateNL.MatchString(p) {
+		return false
+	}
+	if p == u {
+		return true // written without separators: XX9999
+	}
+	// 1.5.1: with separators, a Dutch plate is three groups of letters or digits
+	// (XX-99-99, 99-XXX-9, ...); "Nova 12" (a project name) is not one
+	parts := strings.FieldsFunc(u, func(r rune) bool { return r == '-' || r == ' ' })
+	if len(parts) != 3 {
+		return false
+	}
+	for _, g := range parts {
+		if g != strings.Map(keepLetters, g) && g != strings.Map(keepDigits, g) {
+			return false
+		}
+	}
+	return true
+}
+
+func keepLetters(r rune) rune {
+	if r >= 'A' && r <= 'Z' {
+		return r
+	}
+	return -1
+}
+
+func keepDigits(r rune) rune {
+	if r >= '0' && r <= '9' {
+		return r
+	}
+	return -1
 }
 
 // SampleSQL reads up to limit rows of the given columns, as text.
@@ -650,4 +682,64 @@ func pctText(share float64) string {
 		return fmt.Sprintf("%.0f%%", p)
 	}
 	return strconv.FormatFloat(math.Round(p*10)/10, 'f', -1, 64) + "%"
+}
+
+// jsonSeenMax caps the paths kept per JSON column (jsonSeenPaths).
+const jsonSeenMax = 500
+
+// jsonSeenPaths (1.5.1) gives every object path ($.a, $.a.b, ...) in the sampled
+// documents, sorted; array elements keep the path of the array, as in the JSON
+// allowlist. More than jsonSeenMax paths: the list ends with "…" (then a path
+// that is missing cannot be told from one that was cut off).
+func jsonSeenPaths(vals []string) []string {
+	seen := map[string]bool{}
+	var walk func(path string, x any)
+	walk = func(path string, x any) {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, e := range t {
+				p := path + "." + k
+				seen[p] = true
+				walk(p, e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(path, e)
+			}
+		}
+	}
+	for _, v := range vals {
+		var doc any
+		if json.Unmarshal([]byte(v), &doc) == nil {
+			walk("$", doc)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	if len(out) > jsonSeenMax {
+		out = append(out[:jsonSeenMax], "…")
+	}
+	return out
+}
+
+// jsonUnseen (1.5.1) gives the paths of list that Detect did not see. checked is
+// false when there is nothing to check against (no Detect since 1.5.1, or the
+// list of seen paths was cut off).
+func jsonUnseen(list, seen []string) (missing []string, checked bool) {
+	if len(seen) == 0 || seen[len(seen)-1] == "…" {
+		return nil, false
+	}
+	have := map[string]bool{"$": true}
+	for _, p := range seen {
+		have[p] = true
+	}
+	for _, p := range list {
+		if n := normAllowPath(p); !have[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing, true
 }

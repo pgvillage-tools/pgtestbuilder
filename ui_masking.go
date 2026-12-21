@@ -295,6 +295,7 @@ func (u *appUI) maskStatus(ci *ColInfo) (string, bool) {
 // MaskCounts summarizes the masking state of the copied tables.
 type MaskCounts struct {
 	Columns, Sensitive, WithRule, Warnings, Keys int
+	NotSensitive                                 int // 1.5.1: rules "Not sensitive" (a decision, not in WithRule)
 	WarnIDs                                      []string
 }
 
@@ -314,8 +315,12 @@ func (u *appUI) maskCounts() MaskCounts {
 		if ci.Category != "" {
 			c.Sensitive++
 		}
-		if r, ok := u.prof.ColumnRules[ci.ID()]; ok && r.Method != "not_sensitive" {
-			c.WithRule++
+		if r, ok := u.prof.ColumnRules[ci.ID()]; ok {
+			if r.Method == "not_sensitive" {
+				c.NotSensitive++
+			} else {
+				c.WithRule++
+			}
 		}
 		if _, warn := u.maskStatus(ci); warn {
 			c.Warnings++
@@ -327,6 +332,20 @@ func (u *appUI) maskCounts() MaskCounts {
 }
 
 // ---------------------------------------------------------------- list
+
+// updatePolicyLine shows the policy, and whether it changed since the rules were
+// saved (1.5.1: also refreshed by updateSummary, so Save clears the remark).
+func (mv *maskingView) updatePolicyLine() {
+	u := mv.u
+	if u.policy == nil || mv.policyLb == nil {
+		return
+	}
+	t := "Policy: " + u.policy.Path + " (fingerprint " + policyFingerprint(u.policy) + ")"
+	if u.prof != nil && u.prof.PolicyFingerprint != policyFingerprint(u.policy) {
+		t += " - " + u.policyStatus()
+	}
+	mv.policyLb.SetText(t)
+}
 
 func (mv *maskingView) rebuild() {
 	u := mv.u
@@ -340,13 +359,7 @@ func (mv *maskingView) rebuild() {
 		return
 	}
 	mv.setEnabled(true)
-	if u.policy != nil {
-		t := "Policy: " + u.policy.Path + " (fingerprint " + policyFingerprint(u.policy) + ")"
-		if u.prof != nil && u.prof.PolicyFingerprint != policyFingerprint(u.policy) {
-			t += " - " + u.policyStatus()
-		}
-		mv.policyLb.SetText(t)
-	}
+	mv.updatePolicyLine()
 	opts := (*LocaleSet)(nil).Codes()
 	if u.policy != nil {
 		opts = u.policy.Locales.Codes()
@@ -387,9 +400,14 @@ func (mv *maskingView) rebuild() {
 }
 
 func (mv *maskingView) updateSummary() {
+	mv.updatePolicyLine()
 	c := mv.u.maskCounts()
-	text := fmt.Sprintf("%d columns · %d sensitive-looking · %d with a rule · %d ⚠ copied unmasked (no usable rule) · %d key columns",
-		c.Columns, c.Sensitive, c.WithRule, c.Warnings, c.Keys)
+	rules := fmt.Sprintf("%d with a rule", c.WithRule)
+	if c.NotSensitive > 0 {
+		rules += fmt.Sprintf(" · %d marked not sensitive", c.NotSensitive)
+	}
+	text := fmt.Sprintf("%d columns · %d sensitive-looking · %s · %d ⚠ copied unmasked (no usable rule) · %d key columns",
+		c.Columns, c.Sensitive, rules, c.Warnings, c.Keys)
 	if mv.u.cat != nil && mv.u.prof != nil {
 		// the release check of the Build, so problems show before Build is clicked
 		rc := mv.u.releaseCheck()
@@ -698,6 +716,20 @@ func (u *appUI) storeDetection(samples map[string][]string, kept map[string]Dete
 			u.prof.Detected[id] = DetectedInfo{Category: ci.Category, Reasons: append([]string(nil), ci.Reasons...), JSONPaths: ci.JSONPaths}
 		}
 	}
+	// 1.5.1: the paths seen in the sampled JSON documents (columns not sampled
+	// this time keep what an earlier Detect saw)
+	seen := map[string][]string{}
+	for id, p := range u.prof.JSONSeen {
+		if _, again := samples[id]; !again && u.cols[id] != nil {
+			seen[id] = p
+		}
+	}
+	for id, vals := range samples {
+		if ci := u.cols[id]; ci != nil && ci.Family == "json" {
+			seen[id] = jsonSeenPaths(vals)
+		}
+	}
+	u.prof.JSONSeen = seen
 	u.maskEditing = true
 	u.markDirty()
 	u.maskEditing = false
@@ -743,6 +775,28 @@ func (u *appUI) onMaskPreview() {
 }
 
 func (u *appUI) showMaskPreview(res []PreviewColumn) {
+	text := maskPreviewText(res, func(c PreviewColumn) string {
+		label := c.Method
+		if mi := methodByName(c.Method); mi != nil {
+			label = mi.Label
+		}
+		if mc := u.maskPlan().Lookup(c.ID); mc != nil && mc.Via != "" {
+			label += ", via " + mc.Via
+		}
+		return label
+	})
+	// 1.5.1: a label in a scroll box (not an entry), so it opens at the left edge
+	box := widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	d := dialog.NewCustom("Masking preview", "Close", container.NewScroll(box), u.w)
+	d.Resize(fyne.NewSize(1100, 700))
+	d.Show()
+}
+
+// maskPreviewText is the text of the Masking preview. Values are shown on one
+// line, cut at 70 characters, original and masked side by side; a JSON column
+// (1.5.1) shows both documents in full (up to previewJSONMax characters) on lines
+// of previewJSONLine characters, so every kept and replaced value can be checked.
+func maskPreviewText(res []PreviewColumn, labelOf func(PreviewColumn) string) string {
 	cut := func(s string) string {
 		s = strings.ReplaceAll(s, "\n", " ")
 		if r := []rune(s); len(r) > 70 {
@@ -754,16 +808,19 @@ func (u *appUI) showMaskPreview(res []PreviewColumn) {
 	b.WriteString("Original values from the source, shown on this screen only. Masked with a preview key:\n" +
 		"the masked values differ from every Build (each Build has its own key).\n")
 	for _, c := range res {
-		label := c.Method
-		if mi := methodByName(c.Method); mi != nil {
-			label = mi.Label
-		}
-		if mc := u.maskPlan().Lookup(c.ID); mc != nil && mc.Via != "" {
-			label += ", via " + mc.Via
-		}
-		fmt.Fprintf(&b, "\n%s  (%s)\n", c.ID, label)
+		fmt.Fprintf(&b, "\n%s  (%s)\n", c.ID, labelOf(c))
 		if len(c.Pairs) == 0 {
 			b.WriteString("    (no rows)\n")
+		}
+		if c.Method == "json" {
+			for i, p := range c.Pairs {
+				if i > 0 {
+					b.WriteString("\n")
+				}
+				writeWrapped(&b, "    before: ", p[0])
+				writeWrapped(&b, "    after:  ", p[1])
+			}
+			continue
 		}
 		w := 0
 		for _, p := range c.Pairs {
@@ -774,13 +831,46 @@ func (u *appUI) showMaskPreview(res []PreviewColumn) {
 			fmt.Fprintf(&b, "    %s%s  →  %s\n", o, strings.Repeat(" ", w-len([]rune(o))), cut(p[1]))
 		}
 	}
-	box := widget.NewMultiLineEntry()
-	box.SetText(b.String())
-	box.TextStyle = fyne.TextStyle{Monospace: true}
-	box.Wrapping = fyne.TextWrapOff
-	d := dialog.NewCustom("Masking preview", "Close", box, u.w)
-	d.Resize(fyne.NewSize(1100, 700))
-	d.Show()
+	return b.String()
+}
+
+const (
+	previewJSONLine = 100
+	previewJSONMax  = 2000
+)
+
+// writeWrapped writes s after head, on lines of at most previewJSONLine
+// characters; the next lines are indented as far as head. 1.5.1: a line ends
+// after the last space in it (after ", " in JSON), not in the middle of a word;
+// only a word longer than half a line is cut.
+func writeWrapped(b *strings.Builder, head, s string) {
+	r := []rune(strings.ReplaceAll(s, "\n", " "))
+	more := ""
+	if len(r) > previewJSONMax {
+		r, more = r[:previewJSONMax], fmt.Sprintf(" … (%d more characters)", len([]rune(s))-previewJSONMax)
+	}
+	pad := strings.Repeat(" ", len([]rune(head)))
+	for i, j, first := 0, 0, true; first || i < len(r); i, first = j, false {
+		j = min(i+previewJSONLine, len(r))
+		if j < len(r) {
+			for k := j; k > i+previewJSONLine/2; k-- {
+				if r[k-1] == ' ' {
+					j = k
+					break
+				}
+			}
+		}
+		if first {
+			b.WriteString(head)
+		} else {
+			b.WriteString(pad)
+		}
+		b.WriteString(string(r[i:j]))
+		if j == len(r) {
+			b.WriteString(more)
+		}
+		b.WriteString("\n")
+	}
 }
 
 // detectNote warns when content detection was never run for this source.
@@ -831,6 +921,11 @@ func (u *appUI) chooseMaskMethod(colID string) {
 	}
 	opts := []string{methodNone}
 	for _, m := range MethodsFor(ci.Family, ci.Key, ci.NotNull) {
+		if m.Name == "json" {
+			// 1.5.1: the method for a JSON column first, where it is always visible
+			opts = append([]string{methodNone, m.Label}, opts[1:]...)
+			continue
+		}
 		opts = append(opts, m.Label)
 	}
 	cur := methodNone
@@ -912,7 +1007,16 @@ func (u *appUI) chooseMaskMethod(colID string) {
 	mode := widget.NewRadioGroup([]string{modeAllow, modeAuto, modePaths}, nil)
 	help := widget.NewLabel("")
 	help.Wrapping = fyne.TextWrapWord
+	// each mode keeps its own text: a "path = method" line of Paths would mean
+	// "keep this path" in the allowlist, the opposite (Robert's test, 2026-12-18)
+	texts := map[string]string{}
+	lastMode := ""
 	mode.OnChanged = func(m string) {
+		if lastMode != "" {
+			texts[lastMode] = paths.Text
+		}
+		paths.SetText(texts[m])
+		lastMode = m
 		switch m {
 		case modeAllow:
 			paths.SetPlaceHolder("$.id\n$.contact.country")
@@ -928,10 +1032,10 @@ func (u *appUI) chooseMaskMethod(colID string) {
 		}
 	}
 	if allow, ok := jsonAllowList(curOpts); ok {
-		paths.SetText(strings.Join(allow, "\n"))
+		texts[modeAllow] = strings.Join(allow, "\n")
 		mode.SetSelected(modeAllow)
 	} else if len(jsonPaths(curOpts)) > 0 {
-		paths.SetText(pathsText(curOpts))
+		texts[modePaths] = pathsText(curOpts)
 		mode.SetSelected(modePaths)
 	} else if _, has := u.prof.ColumnRules[colID]; has {
 		mode.SetSelected(modeAuto)
@@ -939,16 +1043,42 @@ func (u *appUI) chooseMaskMethod(colID string) {
 		mode.SetSelected(modeAllow)
 	}
 	fill := widget.NewButton("Fill from Detect", func() {
-		paths.SetText(u.detectedPathsText(ci))
-		mode.SetSelected(modePaths)
+		if mode.Selected == modePaths {
+			paths.SetText(u.detectedPathsText(ci))
+		} else {
+			texts[modePaths] = u.detectedPathsText(ci)
+			mode.SetSelected(modePaths)
+		}
 		radio.SetSelected(jsonLabel)
 	})
 	if len(ci.JSONPaths) == 0 {
 		fill.Disable()
 	}
-	pathsBox := container.NewBorder(container.NewVBox(widget.NewSeparator(), mode, help), container.NewVBox(container.NewHBox(fill), reasonBox), nil, nil, paths)
+	pathsBox := container.NewBorder(container.NewVBox(widget.NewSeparator(), mode, help), container.NewVBox(container.NewHBox(fill), reasonBox), nil, nil,
+		sizedBox(paths, 110)) // the box keeps room for its lines (it was squeezed away, Robert's test 2026-12-21)
 	split := container.NewVSplit(scroll, pathsBox)
-	split.SetOffset(0.55)
+	split.SetOffset(0.3)
+	// the method list scrolls; the JSON part needs the room. 1.5.1: a little more
+	// room, and JSON comes right after "none" (see chooseMaskMethod), so it shows
+	// in full (it was half cut off, Robert's test 2026-12-21)
+	scroll.SetMinSize(fyne.NewSize(360, 200))
+	warned := "" // 1.5.1: the path list a "not seen" warning was given for; Set again = keep anyway
+	unseenOK := func(list []string, say func(string)) bool {
+		miss, checked := jsonUnseen(list, u.prof.JSONSeen[colID])
+		if !checked && len(list) > 0 {
+			u.log("JSON paths of " + colID + " not checked: no paths stored by Detect (run Detect again)")
+		}
+		key := mode.Selected + "\n" + strings.Join(list, "\n")
+		if len(miss) == 0 || warned == key {
+			if len(miss) > 0 {
+				u.log(fmt.Sprintf("JSON path(s) of %s set by %s although not in the sampled documents: %s", colID, osUser(), strings.Join(miss, ", ")))
+			}
+			return true
+		}
+		warned = key
+		say(fmt.Sprintf("Not in the documents Detect sampled: %s. Check the spelling; click Set again to keep it anyway.", strings.Join(miss, ", ")))
+		return false
+	}
 	d := formDialog(u.w, "Masking method", "Set",
 		container.NewBorder(widget.NewLabel(info), nil, nil, nil, split), func(say func(string)) bool {
 			if radio.Selected == "" {
@@ -966,7 +1096,14 @@ func (u *appUI) chooseMaskMethod(colID string) {
 			var opts map[string]any
 			switch mode.Selected {
 			case modeAllow:
-				list := parseAllowPaths(paths.Text)
+				list, err := parseAllowPaths(paths.Text)
+				if err != nil {
+					say(err.Error())
+					return false
+				}
+				if !unseenOK(list, say) {
+					return false
+				}
 				allow := make([]any, len(list))
 				for i, x := range list {
 					allow[i] = x
@@ -978,6 +1115,14 @@ func (u *appUI) chooseMaskMethod(colID string) {
 					say(err.Error())
 					return false
 				}
+				keys := make([]string, 0, len(p))
+				for k := range p {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				if !unseenOK(keys, say) {
+					return false
+				}
 				if len(p) > 0 {
 					opts = map[string]any{"paths": p}
 				}
@@ -985,7 +1130,7 @@ func (u *appUI) chooseMaskMethod(colID string) {
 			u.setJSONRule(colID, opts, reason.Text)
 			return true
 		})
-	d.Resize(fyne.NewSize(620, 720))
+	d.Resize(fyne.NewSize(680, 900))
 	d.Show()
 }
 
@@ -1062,19 +1207,21 @@ func parsePaths(text string) (map[string]any, error) {
 }
 
 // parseAllowPaths reads the allowlist: one path per line ("$" = the whole document).
-func parseAllowPaths(text string) []string {
+func parseAllowPaths(text string) ([]string, error) {
 	var out []string
-	for _, line := range strings.Split(text, "\n") {
+	for n, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if p, _, ok := strings.Cut(line, "="); ok {
-			line = strings.TrimSpace(p) // a "path = method" line from Fill from Detect: the path
-		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if strings.Contains(line, "=") {
+			// "path = method" belongs to Paths: here it would keep the path unmasked
+			return nil, fmt.Errorf("line %d (%s): an allowlist line is a path to keep, without \"= method\" "+
+				"(that is the Paths mode)", n+1, line)
+		}
 		out = append(out, normAllowPath(line))
 	}
-	return out
+	return out, nil
 }
 
 // setJSONRule sets the json method with its options: an allowlist ("allow"),

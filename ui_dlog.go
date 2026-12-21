@@ -74,8 +74,9 @@ func (u *appUI) setDiagnostic(on bool) {
 	}
 	silent(u.diagCheck, false, u.setDiagnostic)
 	dialog.ShowConfirm("Diagnostic logging",
-		"Diagnostic logging writes everything PostgreSQL reports, also error details, and the full SQL of\n"+
-			"copied functions, views and triggers. These can contain DATA VALUES (personal data, passwords in\n"+
+		// 1.5.1: no line breaks inside the sentences; the dialog wraps the text itself
+		"Diagnostic logging writes everything PostgreSQL reports, also error details, and the full SQL of "+
+			"copied functions, views and triggers. These can contain DATA VALUES (personal data, passwords in "+
 			"literals). The file is only readable by you, and deleted when pgTestBuilder closes unless you keep it.\n\n"+
 			"Use it only to find a problem, and do not share the file. Switch it on?",
 		func(ok bool) {

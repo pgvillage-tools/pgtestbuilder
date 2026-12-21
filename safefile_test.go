@@ -26,6 +26,9 @@ var _ = Describe("Safe file names (DATA-004)", func() {
 	})
 	It("drops a leading dot, limits the length and avoids Windows reserved names", func() {
 		Expect(safeFileName(".hidden")).To(Equal("hidden"))
+		Expect(safeFileName("-Test-_20261221_091535")).To(Equal("_Test-_20261221_091535"))
+		Expect(safeFileName("../Test Ä_20261221")).NotTo(HavePrefix("-"))
+		Expect(safeFileName("--rf")).To(Equal("_rf"))
 		Expect(len(safeFileName(strings.Repeat("a", 400)))).To(Equal(150))
 		Expect(safeFileName("CON")).To(Equal("_CON"))
 		Expect(safeFileName("nul.txt")).To(Equal("_nul.txt"))
